@@ -1,11 +1,48 @@
 # c-stack
 
-A declarative, version-pinned home for my agentic development stack. Beads is
-the first tool; mise manages installations and Justfile provides the workflow.
+A declarative, version-pinned home for my agentic development stack, including
+Beads task tracking and shared agent skills. Mise manages installations and
+Justfile provides the workflow.
+
+## Agent skills
+
+`skills/` contains the canonical skills imported from `agent-lording-skills`,
+including its `_template/` scaffold. The imported skills and supporting scripts
+are covered by the original [Apache 2.0 license](skills/LICENSE).
+Skill content is shared across Claude Code, Codex, OpenCode, and Antigravity.
 
 `skills-inactive/` holds skills that are currently inactive, including
 `graphify-context` and `repomix-context`. These are excluded from installation
 and linting. Move a skill back into `skills/` to enable it.
+
+```sh
+mise exec --locked -- just skills-lint
+mise exec --locked -- just skills-install
+mise exec --locked -- just skills-list
+mise exec --locked -- just skills-status
+mise exec --locked -- just skills-uninstall
+mise exec --locked -- just skills-new my-skill
+```
+
+The validator requires Python 3.10+ on PATH. Installation creates symlinks in
+`~/.claude/skills/` and `~/.agents/skills/`; edits here take effect immediately.
+To use a different destination, pass a Just variable override:
+
+```sh
+mise exec --locked -- just skill_targets="/tmp/c-stack-skills" skills-install
+```
+
+Installation skips `_`-prefixed scaffolds and existing real files/directories.
+It replaces existing symlinks with links into this repo, including links from
+the old repository. Uninstall only removes links pointing into this repo.
+`skills-status` reports missing, broken, occupied, or external links as errors.
+Beads setup does not install skills; run `skills-install` separately.
+
+When editing skills, keep their instructions harness-neutral, match each
+frontmatter `name` to its directory in lowercase kebab-case, and give the
+description `TRIGGER when:` and `SKIP when:` clauses under 1024 characters.
+Run `skills-lint` before committing. `audit-aws-resources` is an imported draft
+with placeholder rules and examples; finish it before relying on it for audits.
 
 ## Bootstrap
 

@@ -1,5 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
+import 'skills.just'
+
 # List available commands.
 default:
     @just --list
