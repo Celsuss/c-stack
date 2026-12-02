@@ -6,6 +6,27 @@ Justfile provides the workflow.
 
 Run the commands below from the repository root with `just` on PATH.
 
+## Setup
+
+Prerequisites: Git, a POSIX shell, `just` on PATH, and
+[mise](https://mise.jdx.dev/getting-started.html). Skill installation also
+requires Bash, and skill validation requires Python 3.10+.
+
+```sh
+mise trust mise.toml
+just setup
+just doctor
+```
+
+`setup` installs the locked tools and is safe to repeat. `doctor` checks the
+lockfile, installed versions, branch, and remote configuration. Task storage
+and skill installation are separate steps described below.
+
+The minimum mise version is **2026.11.14**. Beads **1.3.4** and just **1.46.0**
+are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
+and checksums. Beads recipes select the pinned binary through mise.
+Beads uses embedded Dolt, so no external database server is needed.
+
 ## Agent skills
 
 `skills/` contains the canonical skills imported from `agent-lording-skills`,
@@ -13,25 +34,26 @@ including its `_template/` scaffold. The imported skills and supporting scripts
 are covered by the original [Apache 2.0 license](skills/LICENSE).
 Skill content is shared across Claude Code, Codex, OpenCode, and Antigravity.
 
-`skills-inactive/` holds skills that are currently inactive, including
-`graphify-context` and `repomix-context`. These are excluded from installation
-and linting. Move a skill back into `skills/` to enable it.
+`skills-inactive/` holds skills excluded from installation and linting.
+Move a skill back into `skills/` to enable it.
+
+Install the active skills for Claude Code, Codex, OpenCode, and Antigravity:
 
 ```sh
-just skills-lint
 just skills-install
+```
+
+Installation creates symlinks in `~/.claude/skills/` and `~/.agents/skills/`,
+making the skills available across your projects. Edits to this repository
+take effect immediately through those links.
+
+To inspect or remove the installation:
+
+```sh
 just skills-list
 just skills-status
 just skills-uninstall
-just skills-new my-skill
 ```
-
-The validator requires Python 3.10+ on PATH. Installation creates symlinks in
-`~/.claude/skills/` and `~/.agents/skills/`; edits here take effect immediately.
-`skills-install` installs all active skills for Claude Code, Codex,
-OpenCode, and Antigravity through these shared directories.
-This makes the skills available across your projects for the current user.
-The installer requires Bash.
 
 To use a different destination, pass a Just variable override:
 
@@ -45,32 +67,17 @@ the old repository. Uninstall only removes links pointing into this repo.
 `skills-status` reports missing, broken, occupied, or external links as errors.
 Beads setup does not install skills; run `skills-install` separately.
 
-When editing skills, keep their instructions harness-neutral, match each
-frontmatter `name` to its directory in lowercase kebab-case, and give the
-description `TRIGGER when:` and `SKIP when:` clauses under 1024 characters.
-Run `skills-lint` before committing. `audit-aws-resources` is an imported draft
-with placeholder rules and examples; finish it before relying on it for audits.
-
-## Bootstrap
-
-Prerequisites: Git, a POSIX shell, `just` on PATH, and
-[mise](https://mise.jdx.dev/getting-started.html).
-The reference mise release is **2026.11.14**, also the configured minimum.
-Beads **1.3.4** and just **1.46.0** are pinned in `mise.toml`; `mise.lock`
-records platform-specific download URLs and checksums. No Go, Node, external
-Dolt server, or GitHub CLI is needed.
-
-From the repository root:
+To create and validate a skill:
 
 ```sh
-mise trust mise.toml
-just setup
-just doctor
+just skills-new my-skill
+just skills-lint
 ```
 
-`setup` is safe to repeat and only installs tools. It does not initialize a
-database, create tasks, commit, or push. Beads recipes use
-`mise exec --locked -- bd …` to select the pinned binary.
+Each skill has a `SKILL.md` with a lowercase kebab-case `name` matching its
+directory and a description of at most 1024 characters. Descriptions use
+`TRIGGER when:` and `SKIP when:` clauses to explain when the skill applies.
+Skills share the same format across the four supported harnesses.
 
 ## Task storage
 
@@ -85,22 +92,25 @@ durable shared history:
 This is GitHub-hosted storage, not GitHub Issues synchronization. Source code
 stays on `main`; no additional Git branch is needed. A regular Git clone does
 not fetch `refs/dolt/data`. SSH access to the GitHub repository must already
-be configured. Credentials stay outside the repository.
+be configured.
 
 Only `.beads/config.yaml` and `.beads/.gitignore` are tracked. Database files,
 clone metadata, credentials, locks, logs, and exports are ignored. JSONL
 exports are not the storage or synchronization mechanism.
 
-After approval for the initial Dolt commits, initialize the first database:
+For the first setup of task storage:
 
 ```sh
 just beads-init
 ```
 
-Initialization skips Git hooks and generated agent instructions and configures
-the GitHub remote. Once task history has been explicitly published, a fresh
-clone restores it with `just beads-bootstrap` instead. Bootstrap can write
-database history, so agents must obtain approval before running it.
+Initialization creates the local database and its initial commits and configures
+the GitHub remote. It skips Git hooks and generated agent instructions.
+Once task history has been published, restore it in a fresh clone instead:
+
+```sh
+just beads-bootstrap
+```
 
 ## Daily commands
 
@@ -109,15 +119,15 @@ database history, so agents must obtain approval before running it.
 | `just` | List recipes |
 | `just setup` | Install locked tools |
 | `just doctor` | Check lockfile, versions, main branch, and remote; report an uninitialized database |
-| `just beads-init` | Initialize task storage; requires commit approval |
-| `just beads-bootstrap` | Restore task storage after cloning; requires approval for database writes |
+| `just beads-init` | Initialize task storage and create its initial commits |
+| `just beads-bootstrap` | Restore task storage after cloning |
 | `just ready` | Show ready tasks in read-only mode |
 | `just git-pull` | Fast-forward `main` from `origin/main` |
-| `just beads-pull` | Pull tasks; obtain approval first because merging can create Dolt commits |
+| `just beads-pull` | Pull task history; merging can create Dolt commits |
 | `just pull` | Run `git-pull`, then `beads-pull` |
-| `just git-push` | Push current `main` to `origin/main`; requires push approval |
-| `just beads-push` | Publish committed task history; requires push approval |
-| `just push` | Run `git-push`, then `beads-push`; requires approval for both |
+| `just git-push` | Push Git commits from `main` to `origin/main` |
+| `just beads-push` | Publish committed task history |
+| `just push` | Run `git-push`, then `beads-push` |
 
 Combined commands run sequentially and stop at the first failure. Git and
 Beads publication are separate operations, not an atomic transaction: if the
@@ -134,26 +144,25 @@ mise exec --locked -- bd --sandbox update <id> --status in_progress
 mise exec --locked -- bd --sandbox close <id> --reason "Completed"
 ```
 
-Automatic Dolt commits and pushes are disabled. Task changes persist locally
-in the database working set. Review them using
-`mise exec --locked -- bd --readonly --sandbox dolt status`.
-After explicit commit approval, record them with
-`mise exec --locked -- bd --sandbox dolt commit` before publishing.
-Initialization and some database operations can still create commits even
-with auto-commit disabled; agents must ask before those operations. Pull
-before making task changes to reduce merge conflicts.
+Task edits remain in the database working set until committed. To inspect,
+record, and publish them:
 
-Git commits also require approval. Review the source diff and validation
-results before committing, then obtain explicit push approval for the reviewed
-Git and Beads changes. No setup recipe or hook publishes automatically.
+```sh
+mise exec --locked -- bd --readonly --sandbox dolt status
+mise exec --locked -- bd --sandbox dolt commit
+just beads-push
+```
+
+Automatic Dolt commits and pushes are disabled. Initialization and merges
+can still create commits. Pull before editing tasks to reduce merge conflicts.
 
 ## Upgrades and validation
 
 Change the exact version in `mise.toml`, regenerate `mise.lock` with
 `mise lock --platform linux-x64,linux-arm64,macos-x64,macos-arm64`, and review
 the version, artifact URLs, checksums, and upstream release notes. Beads
-upgrades can include database migrations; inspect them and obtain approval
-before applying operations that create commits.
+upgrades can include database migrations; check the migration requirements
+before upgrading an existing database.
 
 ```sh
 mise lock --check

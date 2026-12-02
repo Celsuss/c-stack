@@ -16,13 +16,13 @@ doctor: _main
     just --version
     mise exec --locked -- bd --version
     git remote get-url origin
-    @if [ -f .beads/metadata.json ]; then mise exec --locked -- bd --readonly --sandbox dolt remote list; else echo 'Beads database not initialized; run beads-init after commit approval.'; fi
+    @if [ -f .beads/metadata.json ]; then mise exec --locked -- bd --readonly --sandbox dolt remote list; else echo 'Beads database not initialized; run beads-init to initialize task storage.'; fi
 
-# Requires approval: initialization creates Dolt commits.
+# Initialize task storage and create its initial Dolt commits.
 beads-init: _main
     mise exec --locked -- bd --sandbox init --non-interactive --role maintainer --prefix c-stack --skip-hooks --skip-agents --init-if-missing --remote git+ssh://git@github.com/Celsuss/c-stack.git
 
-# Restore task history after cloning; obtain approval for database writes.
+# Restore task history after cloning.
 beads-bootstrap: _main
     mise exec --locked -- bd --sandbox bootstrap --non-interactive
 
@@ -30,11 +30,11 @@ beads-bootstrap: _main
 ready:
     mise exec --locked -- bd --readonly --sandbox ready
 
-# Pull task history; obtain approval first because merging can create commits.
+# Pull task history; merging can create Dolt commits.
 beads-pull: _main
     mise exec --locked -- bd --sandbox dolt pull
 
-# Publish reviewed task commits; requires explicit push approval.
+# Publish committed task history.
 beads-push: _main
     mise exec --locked -- bd --sandbox dolt push
 
@@ -42,7 +42,7 @@ beads-push: _main
 git-pull: _main
     git -c pull.rebase=false pull --ff-only origin main
 
-# Publish reviewed Git commits; requires explicit push approval.
+# Publish Git commits from main.
 git-push: _main
     git push origin HEAD:refs/heads/main
 
@@ -51,7 +51,7 @@ pull: _main
     just git-pull
     just beads-pull
 
-# Push source, then tasks; requires approval for both stores.
+# Publish source commits, then task commits.
 push: _main
     just git-push
     just beads-push
