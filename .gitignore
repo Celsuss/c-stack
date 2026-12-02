@@ -4,3 +4,6 @@
 /.env
 /.env.*
 !/.env.example
+
+# Beads runtime lock; task data is ignored separately in .beads/.gitignore.
+/.beads.gate.lock
