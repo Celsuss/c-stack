@@ -2,9 +2,9 @@ skills_repo := justfile_directory()
 skills_src := skills_repo / "skills"
 skills_link := skills_repo / "scripts/link.sh"
 
-# OpenCode also reads these locations; Antigravity uses ~/.agents/skills.
+# OpenCode also reads ~/.claude/skills and ~/.agents/skills; Antigravity reads ~/.gemini/config/skills.
 
-skill_targets := "~/.claude/skills ~/.agents/skills"
+skill_targets := "~/.claude/skills ~/.agents/skills ~/.gemini/config/skills"
 
 # Install all active skills for Claude Code, Codex, OpenCode, and Antigravity.
 skills-install:

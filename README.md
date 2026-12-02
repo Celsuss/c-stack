@@ -43,9 +43,9 @@ Install the active skills for Claude Code, Codex, OpenCode, and Antigravity:
 just skills-install
 ```
 
-Installation creates symlinks in `~/.claude/skills/` and `~/.agents/skills/`,
-making the skills available across your projects. Edits to this repository
-take effect immediately through those links.
+Installation creates symlinks in `~/.claude/skills/`, `~/.agents/skills/`, and
+`~/.gemini/config/skills/`, making the skills available across your projects.
+Edits to this repository take effect immediately through those links.
 
 To inspect or remove the installation:
 
