@@ -17,7 +17,7 @@ and linting. Move a skill back into `skills/` to enable it.
 
 ```sh
 mise exec --locked -- just skills-lint
-mise exec --locked -- just skills-install
+mise exec --locked -- just skills-install-all
 mise exec --locked -- just skills-list
 mise exec --locked -- just skills-status
 mise exec --locked -- just skills-uninstall
@@ -26,6 +26,29 @@ mise exec --locked -- just skills-new my-skill
 
 The validator requires Python 3.10+ on PATH. Installation creates symlinks in
 `~/.claude/skills/` and `~/.agents/skills/`; edits here take effect immediately.
+`skills-install-all` runs `skills-install`, covering Claude Code, Codex,
+OpenCode, and Antigravity through these shared directories.
+
+To install the active skills for all four harnesses, run from the repository root:
+
+```sh
+cd /home/jens/workspace/c-stack
+mise exec --locked -- just skills-install-all
+```
+
+With mise shell activation enabled, you can use `just skills-install-all` instead.
+This makes the skills available across your projects for the current user.
+
+If just is already installed on PATH, you can install the skills without mise:
+
+```sh
+just skills-install-no-mise
+```
+
+This uses the same Bash installer and destinations as `skills-install-all`.
+It requires just and Bash, but does not invoke mise or initialize Beads.
+The existing mise command above remains available.
+
 To use a different destination, pass a Just variable override:
 
 ```sh

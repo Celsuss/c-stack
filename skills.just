@@ -10,6 +10,12 @@ skill_targets := "~/.claude/skills ~/.agents/skills"
 skills-install:
     bash "{{ skills_link }}" install "{{ skills_repo }}" "{{ skills_src }}" dir {{ skill_targets }}
 
+# Install for Claude Code, Codex, OpenCode, and Antigravity via shared directories.
+skills-install-all: skills-install
+
+# Install using just and Bash already on PATH; no mise setup required.
+skills-install-no-mise: skills-install
+
 # Remove only skill symlinks pointing into this repository.
 skills-uninstall:
     bash "{{ skills_link }}" uninstall "{{ skills_repo }}" "{{ skills_src }}" dir {{ skill_targets }}
