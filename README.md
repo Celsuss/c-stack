@@ -22,7 +22,7 @@ just doctor
 lockfile, installed versions, branch, and remote configuration. Task storage
 and skill installation are separate steps described below.
 
-The minimum mise version is **2026.11.14**. Beads **1.3.4** and just **1.46.0**
+The minimum mise version is **2026.11.12**. Beads **1.3.4** and just **1.46.0**
 are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
 and checksums. Beads recipes select the pinned binary through mise.
 Beads uses embedded Dolt, so no external database server is needed.
