@@ -4,6 +4,8 @@ A declarative, version-pinned home for my agentic development stack, including
 Beads task tracking and shared agent skills. Mise manages installations and
 Justfile provides the workflow.
 
+Run the commands below from the repository root with `just` on PATH.
+
 ## Agent skills
 
 `skills/` contains the canonical skills imported from `agent-lording-skills`,
@@ -16,43 +18,25 @@ Skill content is shared across Claude Code, Codex, OpenCode, and Antigravity.
 and linting. Move a skill back into `skills/` to enable it.
 
 ```sh
-mise exec --locked -- just skills-lint
-mise exec --locked -- just skills-install-all
-mise exec --locked -- just skills-list
-mise exec --locked -- just skills-status
-mise exec --locked -- just skills-uninstall
-mise exec --locked -- just skills-new my-skill
+just skills-lint
+just skills-install
+just skills-list
+just skills-status
+just skills-uninstall
+just skills-new my-skill
 ```
 
 The validator requires Python 3.10+ on PATH. Installation creates symlinks in
 `~/.claude/skills/` and `~/.agents/skills/`; edits here take effect immediately.
-`skills-install-all` runs `skills-install`, covering Claude Code, Codex,
+`skills-install` installs all active skills for Claude Code, Codex,
 OpenCode, and Antigravity through these shared directories.
-
-To install the active skills for all four harnesses, run from the repository root:
-
-```sh
-cd /home/jens/workspace/c-stack
-mise exec --locked -- just skills-install-all
-```
-
-With mise shell activation enabled, you can use `just skills-install-all` instead.
 This makes the skills available across your projects for the current user.
-
-If just is already installed on PATH, you can install the skills without mise:
-
-```sh
-just skills-install-no-mise
-```
-
-This uses the same Bash installer and destinations as `skills-install-all`.
-It requires just and Bash, but does not invoke mise or initialize Beads.
-The existing mise command above remains available.
+The installer requires Bash.
 
 To use a different destination, pass a Just variable override:
 
 ```sh
-mise exec --locked -- just skill_targets="/tmp/c-stack-skills" skills-install
+just skill_targets="/tmp/c-stack-skills" skills-install
 ```
 
 Installation skips `_`-prefixed scaffolds and existing real files/directories.
@@ -69,7 +53,8 @@ with placeholder rules and examples; finish it before relying on it for audits.
 
 ## Bootstrap
 
-Prerequisites: Git, a POSIX shell, and [mise](https://mise.jdx.dev/getting-started.html).
+Prerequisites: Git, a POSIX shell, `just` on PATH, and
+[mise](https://mise.jdx.dev/getting-started.html).
 The reference mise release is **2026.11.14**, also the configured minimum.
 Beads **1.3.4** and just **1.46.0** are pinned in `mise.toml`; `mise.lock`
 records platform-specific download URLs and checksums. No Go, Node, external
@@ -79,14 +64,13 @@ From the repository root:
 
 ```sh
 mise trust mise.toml
-mise install --locked
-mise exec --locked -- just setup
-mise exec --locked -- just doctor
+just setup
+just doctor
 ```
 
 `setup` is safe to repeat and only installs tools. It does not initialize a
-database, create tasks, commit, or push. With mise shell activation enabled,
-use `just` directly; otherwise use `mise exec --locked -- just …`.
+database, create tasks, commit, or push. Beads recipes use
+`mise exec --locked -- bd …` to select the pinned binary.
 
 ## Task storage
 
@@ -110,7 +94,7 @@ exports are not the storage or synchronization mechanism.
 After approval for the initial Dolt commits, initialize the first database:
 
 ```sh
-mise exec --locked -- just beads-init
+just beads-init
 ```
 
 Initialization skips Git hooks and generated agent instructions and configures
@@ -173,10 +157,10 @@ before applying operations that create commits.
 
 ```sh
 mise lock --check
-mise exec --locked -- just --unstable --fmt --check
-mise exec --locked -- just doctor
-mise exec --locked -- just --dry-run pull
-mise exec --locked -- just --dry-run push
+just --unstable --fmt --check
+just doctor
+just --dry-run pull
+just --dry-run push
 ```
 
 See the upstream [Beads sync guide](https://github.com/gastownhall/beads/blob/v1.3.4/docs/getting-started/sync-setup.md)

@@ -6,15 +6,9 @@ skills_link := skills_repo / "scripts/link.sh"
 
 skill_targets := "~/.claude/skills ~/.agents/skills"
 
-# Link skills into each harness directory; skip scaffold directories.
+# Install all active skills for Claude Code, Codex, OpenCode, and Antigravity.
 skills-install:
     bash "{{ skills_link }}" install "{{ skills_repo }}" "{{ skills_src }}" dir {{ skill_targets }}
-
-# Install for Claude Code, Codex, OpenCode, and Antigravity via shared directories.
-skills-install-all: skills-install
-
-# Install using just and Bash already on PATH; no mise setup required.
-skills-install-no-mise: skills-install
 
 # Remove only skill symlinks pointing into this repository.
 skills-uninstall:

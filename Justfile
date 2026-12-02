@@ -13,7 +13,7 @@ setup:
 # Check configuration and tools without initializing the database.
 doctor: _main
     mise lock --check
-    mise exec --locked -- just --version
+    just --version
     mise exec --locked -- bd --version
     git remote get-url origin
     @if [ -f .beads/metadata.json ]; then mise exec --locked -- bd --readonly --sandbox dolt remote list; else echo 'Beads database not initialized; run beads-init after commit approval.'; fi
