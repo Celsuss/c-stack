@@ -1,6 +1,7 @@
 set shell := ["sh", "-eu", "-c"]
 
 import 'skills.just'
+import 'mcp.just'
 
 # List available commands.
 default:
@@ -16,6 +17,7 @@ doctor: _main
     just --version
     mise exec --locked -- bd --version
     mise exec --locked -- wt --version
+    mise exec --locked -- uv --version
     git remote get-url origin
     @if [ -f .beads/metadata.json ]; then mise exec --locked -- bd --readonly --sandbox dolt remote list; else echo 'Beads database not initialized; run beads-init to initialize task storage.'; fi
 

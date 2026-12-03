@@ -2,7 +2,8 @@
 
 A declarative, version-pinned home for my agentic development stack, including
 Beads task tracking, Worktrunk worktree management, and shared agent skills.
-Mise manages installations and Justfile provides the workflow.
+It also provides read-only MCP access to org-roam. Mise manages installations
+and Justfile provides the workflow.
 
 Run the commands below from the repository root with `just` on PATH.
 
@@ -23,7 +24,7 @@ lockfile, installed versions, branch, and remote configuration. Task storage
 and skill installation are separate steps described below.
 
 The minimum mise version is **2026.11.12**. Beads **1.3.4**, just **1.46.0**,
-and [Worktrunk](https://worktrunk.dev/) **0.83.0**
+and [Worktrunk](https://worktrunk.dev/) **0.83.0**, plus uv **0.13.12**,
 are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
 and checksums. Beads recipes select the pinned binary through mise.
 Beads uses embedded Dolt, so no external database server is needed.
@@ -38,6 +39,170 @@ mise exec --locked -- wt list
 For directory switching in your interactive shell, run
 `mise exec --locked -- wt config shell install` once and restart your shell.
 See the [Worktrunk shell integration guide](https://worktrunk.dev/shell-integration/).
+
+## Read-only org-roam MCP
+
+`mcps/org-roam/` provides a standalone local stdio MCP server for saved notes in
+`~/workspace/second-brain/org-roam/`. It works independently of Emacs and
+agent-shell with clients that can launch local MCP processes. A remote-only MCP
+client cannot connect to this stdio server.
+
+Install the tools and locked Python dependencies:
+
+```sh
+just setup
+just org-roam-setup
+just org-roam-test
+```
+
+uv uses Python **3.14.7**, recorded in `mcps/org-roam/.python-version`, and
+downloads it if unavailable. `uv.lock` pins the official MCP SDK and transitive
+dependencies. The Python environment lives in `mcps/org-roam/.venv/`, outside
+your notes. No Emacs packages or org-roam database changes are needed.
+
+To register all repository MCPs in Claude Code, Codex, OpenCode, and Antigravity,
+use the [MCP installation recipes](#mcp-installation) below. For another client,
+add this entry to its local MCP server configuration, adapting the
+outer structure to the client. Replace the absolute paths for another checkout;
+`~` and shell variables are not expanded in most MCP argument arrays.
+
+```json
+{
+  "mcpServers": {
+    "org-roam": {
+      "command": "/home/jens/workspace/c-stack/mcps/org-roam/.venv/bin/python",
+      "args": [
+        "/home/jens/workspace/c-stack/mcps/org-roam/server.py",
+        "--root",
+        "/home/jens/workspace/second-brain/org-roam"
+      ]
+    }
+  }
+}
+```
+
+This command works from any directory and needs no shell activation. Run setup
+again after dependency updates; recreate the environment if you move the checkout.
+For clients with a TOML server configuration, use the same command and arguments
+in the client's MCP server table. Restart or reload the client after configuring it.
+
+The server exposes only these tools, all annotated read-only:
+
+| Tool | Use |
+| --- | --- |
+| `list_notes(limit=50, offset=0)` | List relative paths, titles, file-level IDs, and file tags |
+| `search_notes(query, limit=20, offset=0)` | Case-insensitive literal search of paths and raw Org text, with line numbers and snippets |
+| `read_note(path=..., start_line=1, max_lines=200)` | Read raw Org text in pages; alternatively supply `note_id` instead of `path` |
+
+For example, search for `Kubernetes`, read a returned relative path, then follow
+`next_line` to continue. Supply an org-roam file UUID as `note_id` to follow an
+`id:` link. Search for `id:UUID` to find references. Heading IDs are searchable
+but ID lookup resolves only file-level nodes. Lists and searches return
+`next_offset` for pagination and a `skipped` count for unreadable notes.
+
+Reads are restricted to UTF-8 regular `.org` files under the configured root.
+Traversal, hidden paths, symlinks, hardlinks, and special files are rejected.
+Each file is limited to 2 MiB; reads return at most 400 lines and 64,000
+characters per page, and list/search pages contain at most 100 results.
+For an oversized read page, request fewer lines. A single line over 64,000
+characters cannot be returned by `read_note`.
+Saved changes appear on the next call; unsaved buffers are unavailable. Search
+and ID lookup scan the files each time, so larger collections take longer.
+
+The server opens notes read-only and has no write, delete, shell, or Emacs
+evaluation tools. Org links, includes, and Babel blocks remain inert text.
+It creates no index or cache in the second brain. This boundary applies to this
+MCP server; agents with separate shell or file tools still have those permissions.
+Only enable it in clients you trust with the returned note content.
+
+For a manual launch, `just org-roam` starts the server and waits for MCP messages
+on stdin; a quiet terminal is expected. Logs go to stderr. Change the root with
+`server.py --root /absolute/path/to/notes` in the client's argument array.
+
+Implementation references: [official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk/tree/v1.x)
+and [uv project locking](https://docs.astral.sh/uv/guides/projects/).
+The access boundary is documented in
+[ADR-0001](docs/adr/0001-read-only-org-roam-mcp.md), proposed for review.
+
+## MCP installation
+
+`mcp.just` provides the same install, uninstall, list, and status workflow as
+`skills.just`, plus dependency setup and installer tests:
+
+```sh
+just mcp-install
+just mcp-list
+just mcp-status
+just mcp-uninstall
+```
+
+`mcp-install` first installs the locked dependencies for every server declared in
+`mcps/servers.json` (currently `org-roam`), then merges registrations into the
+four harnesses' user configuration files. No harness CLI needs to be installed
+to register its MCPs. Commands and arguments use absolute paths into this checkout
+and its Python environments, so clients can start them from any directory.
+
+| Harness | Default configuration | Server location |
+| --- | --- | --- |
+| Claude Code | `~/.claude.json` | `mcpServers` (user scope) |
+| Codex | `~/.codex/config.toml` | `mcp_servers` |
+| OpenCode V1 | `~/.config/opencode/opencode.json(c)` | `mcp` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers` |
+
+OpenCode defaults to V1 to match the installed 1.19.6. For V2, use
+`just mcp_opencode_format=v2 mcp-install` and the same override for list, status,
+and uninstall; V2 registrations live in `mcp.servers`. Existing `.json` or
+`.jsonc` files are reused; if both exist, consolidate them before installation.
+For new OpenCode configurations the installer creates `opencode.json`.
+
+The installer preserves unrelated settings and MCPs, JSONC comments, TOML comments,
+file permissions, and configuration symlinks. It writes through a symlink to its
+destination, including a dotfiles checkout. Existing or modified registrations
+with the same server name are reported and skipped rather than overwritten;
+installation returns an error if any were skipped. Remove or rename a conflicting
+entry yourself before retrying. Uninstall removes only registrations whose Python
+command and server script still point into this checkout, including customized
+entries. It leaves server dependencies and unrelated settings in place.
+
+`mcp-list` reports configuration state without contacting servers. `mcp-status`
+fails for missing, external, modified, disabled, or unavailable registrations.
+Neither command writes harness configuration or starts an MCP. Config files are
+validated before writing; writes replace each file atomically and reject detected
+concurrent changes. Stop harness config editing while installing or uninstalling.
+Reload or restart the harnesses after registration changes; their own trust and
+approval settings still apply, and project settings may override user settings.
+
+To select harnesses or stage configuration in another directory:
+
+```sh
+just mcp_targets="claude codex" mcp-install
+just mcp_home=/tmp/c-stack-mcp-preview mcp-install
+just mcp_home=/tmp/c-stack-mcp-preview mcp-status
+```
+
+`mcp_home` defaults to your home directory. It selects the root for the paths in
+the table; custom harness configuration environment variables are not consulted.
+This changes where registrations are written, not the org-roam notes root.
+Customize the notes root with `--root` in a harness entry; the manager reports
+such an entry as modified and preserves it on subsequent installs.
+
+To add another local Python MCP, add its project directory and script to
+`mcps/servers.json`, with a `pyproject.toml`, `.python-version`, and `uv.lock`
+alongside the script, then rerun `mcp-install`. Repository registrations launch
+the script with its project's `.venv/bin/python`.
+
+```sh
+just mcp-setup  # Dependencies only; no harness configuration changes.
+just mcp-test  # Installer tests use temporary configs, never real harness settings.
+```
+
+The manager has its own locked Python environment under `scripts/mcp/.venv/`.
+Harness formats follow the official documentation for
+[Claude Code](https://code.claude.com/docs/en/mcp),
+[Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli),
+[OpenCode V1](https://opencode.ai/v1/docs/mcp-servers/),
+[OpenCode V2](https://opencode.ai/docs/mcp-servers/), and
+[Antigravity](https://antigravity.google/docs/mcp).
 
 ## Agent skills
 

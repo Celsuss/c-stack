@@ -1,0 +1,6 @@
+{
+  "org-roam": {
+    "project": "org-roam",
+    "script": "server.py"
+  }
+}
