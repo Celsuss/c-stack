@@ -1,8 +1,8 @@
 # c-stack
 
 A declarative, version-pinned home for my agentic development stack, including
-Beads task tracking and shared agent skills. Mise manages installations and
-Justfile provides the workflow.
+Beads task tracking, Worktrunk worktree management, and shared agent skills.
+Mise manages installations and Justfile provides the workflow.
 
 Run the commands below from the repository root with `just` on PATH.
 
@@ -22,10 +22,22 @@ just doctor
 lockfile, installed versions, branch, and remote configuration. Task storage
 and skill installation are separate steps described below.
 
-The minimum mise version is **2026.11.12**. Beads **1.3.4** and just **1.46.0**
+The minimum mise version is **2026.11.12**. Beads **1.3.4**, just **1.46.0**,
+and [Worktrunk](https://worktrunk.dev/) **0.83.0**
 are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
 and checksums. Beads recipes select the pinned binary through mise.
 Beads uses embedded Dolt, so no external database server is needed.
+
+Inspect Worktrunk after setup:
+
+```sh
+mise exec --locked -- wt --version
+mise exec --locked -- wt list
+```
+
+For directory switching in your interactive shell, run
+`mise exec --locked -- wt config shell install` once and restart your shell.
+See the [Worktrunk shell integration guide](https://worktrunk.dev/shell-integration/).
 
 ## Agent skills
 
