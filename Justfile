@@ -7,9 +7,10 @@ import 'mcp.just'
 default:
     @just --list
 
-# Install the exact artifacts in mise.lock; does not initialize Beads.
+# Install locked tools and select them as global defaults.
 setup:
     mise install --locked
+    python3 scripts/global_tools.py
 
 # Check configuration and tools without initializing the database.
 doctor: _main

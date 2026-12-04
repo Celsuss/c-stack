@@ -9,7 +9,7 @@ Run the commands below from the repository root with `just` on PATH.
 
 ## Setup
 
-Prerequisites: Git, a POSIX shell, `just` on PATH, and
+Prerequisites: Git, a POSIX shell, Python 3.11+, `just` on PATH, and
 [mise](https://mise.jdx.dev/getting-started.html). Skill installation also
 requires Bash, and skill validation requires Python 3.10+.
 
@@ -19,7 +19,22 @@ just setup
 just doctor
 ```
 
-`setup` installs the locked tools and is safe to repeat. `doctor` checks the
+`setup` installs the locked tools and selects every tool in `mise.toml` as a
+global mise default, making `wt`, `bd`, `just`, and `uv` available from any
+directory through mise activation or shims. It updates those tools' entries in
+your global mise configuration, preserving unrelated settings. Project mise
+configurations can still select their own versions. Rerun `just setup` after
+adding or upgrading tools; no per-tool global commands are needed.
+
+To select global defaults for tools you have already installed, without running
+the installation step:
+
+```sh
+python3 scripts/global_tools.py --dry-run
+python3 scripts/global_tools.py
+```
+
+`setup` is safe to repeat. `doctor` checks the
 lockfile, installed versions, branch, and remote configuration. Task storage
 and skill installation are separate steps described below.
 
@@ -294,7 +309,7 @@ just beads-bootstrap
 | Command | Behavior |
 | --- | --- |
 | `just` | List recipes |
-| `just setup` | Install locked tools |
+| `just setup` | Install locked tools and select them as global defaults |
 | `just doctor` | Check lockfile, versions, main branch, and remote; report an uninitialized database |
 | `just beads-init` | Initialize task storage and create its initial commits |
 | `just beads-bootstrap` | Restore task storage after cloning |

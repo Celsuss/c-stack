@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Changed
+
+- `just setup` now selects all repository tools as global mise defaults so they
+  work outside this checkout; setup requires Python 3.11+.
+
 ### Added
 
 - Standalone read-only org-roam MCP with note listing, literal search, and
