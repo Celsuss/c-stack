@@ -7,3 +7,7 @@
 
 # Beads runtime lock; task data is ignored separately in .beads/.gitignore.
 /.beads.gate.lock
+
+# Python environments for MCP servers.
+.venv/
+__pycache__/

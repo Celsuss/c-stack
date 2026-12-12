@@ -10,7 +10,8 @@ Run the commands below from the repository root with `just` on PATH.
 
 Prerequisites: Git, a POSIX shell, `just` on PATH, and
 [mise](https://mise.jdx.dev/getting-started.html). Skill installation also
-requires Bash, and skill validation requires Python 3.10+.
+requires Bash, and skill validation requires Python 3.10+. MCP servers use the
+pinned uv, which downloads its own Python.
 
 ```sh
 mise trust mise.toml
@@ -22,8 +23,8 @@ just doctor
 lockfile, installed versions, branch, and remote configuration. Task storage
 and skill installation are separate steps described below.
 
-The minimum mise version is **2026.11.12**. Beads **1.3.4** and just **1.46.0**
-are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
+The minimum mise version is **2026.11.12**. Beads **1.3.4**, just **1.46.0**,
+and uv **0.13.11** are pinned in `mise.toml`; `mise.lock` records platform-specific download URLs
 and checksums. Beads recipes select the pinned binary through mise.
 Beads uses embedded Dolt, so no external database server is needed.
 
@@ -79,6 +80,64 @@ directory and a description of at most 1024 characters. Descriptions use
 `TRIGGER when:` and `SKIP when:` clauses to explain when the skill applies.
 Skills share the same format across the four supported harnesses.
 
+## MCP servers
+
+`mcp/` contains custom [MCP](https://modelcontextprotocol.io) servers. Each
+server is a standalone Python project in `mcp/<name>/` with its own
+`pyproject.toml` and `uv.lock`. uv is pinned in `mise.toml` and provides the
+Python interpreter and virtual environments. Architecture decisions for these
+servers are recorded in [ADR-0001](docs/adr/0001-custom-mcp-servers-as-uv-python-projects.md).
+
+```sh
+just mcp-sync   # install locked dependencies for every server
+just mcp-test   # run every server's tests
+```
+
+To add a server, create `mcp/<name>/` with a `pyproject.toml`, a `tests/`
+directory, and a lockfile from `mise exec --locked -- uv lock`.
+
+### Forgejo
+
+`mcp/forgejo` connects agents to issues ("tickets") on a Forgejo instance.
+
+| Tool | Behavior |
+| --- | --- |
+| `list_issues` | List issues by state, labels, or keyword (paginated, without bodies) |
+| `get_issue` | Get one issue with its body and, optionally, comments |
+| `list_labels` | List repository and organization labels |
+| `create_issue` | Create an issue with a title, body, and labels |
+| `update_issue` | Change an issue's title or body |
+| `add_issue_labels` | Add labels to an issue |
+| `remove_issue_labels` | Remove labels from an issue |
+| `set_issue_labels` | Replace all labels on an issue |
+
+Labels are referenced by name and must already exist. The server cannot close,
+delete, or comment on issues.
+
+Configuration comes from the environment:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FORGEJO_TOKEN` | required | Access token |
+| `FORGEJO_URL` | `https://forgejo.homelab.local` | Instance base URL |
+| `FORGEJO_CA_BUNDLE` | system trust store | CA bundle for a private TLS certificate |
+
+Create a token in Forgejo under *Settings → Applications* with the
+`write:issue` scope (`read:issue` for read-only use). Add `read:organization`
+to use organization labels. Write tools act as the token's owner.
+
+Register the server with Claude Code (adjust the repository path):
+
+```sh
+claude mcp add forgejo --scope user \
+  -e FORGEJO_TOKEN="$FORGEJO_TOKEN" \
+  -- just -f ~/workspace/c-stack/Justfile mcp-forgejo
+```
+
+`claude mcp add -e` stores the token in plain text in `~/.claude.json`. To keep
+it out of that file, omit `-e` and export `FORGEJO_TOKEN` in the environment
+that starts Claude Code. Other harnesses can launch the same command over stdio.
+
 ## Task storage
 
 Beads uses embedded Dolt locally and this repository's GitHub SSH remote for
@@ -128,6 +187,9 @@ just beads-bootstrap
 | `just git-push` | Push Git commits from `main` to `origin/main` |
 | `just beads-push` | Publish committed task history |
 | `just push` | Run `git-push`, then `beads-push` |
+| `just mcp-sync` | Install locked dependencies for every MCP server |
+| `just mcp-test` | Run every MCP server's tests |
+| `just mcp-forgejo` | Run the Forgejo MCP server on stdio |
 
 Combined commands run sequentially and stop at the first failure. Git and
 Beads publication are separate operations, not an atomic transaction: if the
