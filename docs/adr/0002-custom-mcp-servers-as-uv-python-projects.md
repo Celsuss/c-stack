@@ -1,4 +1,4 @@
-# ADR-0001: Custom MCP servers as uv-managed Python projects under `mcp/`
+# ADR-0002: Custom MCP servers as uv-managed Python projects under `mcps/`
 
 - Date: 2026-12-02
 - Status: Proposed
@@ -23,7 +23,7 @@ Gitea-compatible `/api/v1` REST API over TLS that the workstation trusts.
 
 ## Decision
 
-- Each custom server lives in its own directory, `mcp/<name>/`, as a standalone
+- Each custom server lives in its own directory, `mcps/<name>/`, as a standalone
   Python project with its own `pyproject.toml`, committed `uv.lock`, and tests.
 - Servers use the official MCP Python SDK (`mcp` 2.x, `MCPServer`) with the
   stdio transport, and `httpx` for HTTP APIs.
@@ -42,7 +42,7 @@ Gitea-compatible `/api/v1` REST API over TLS that the workstation trusts.
 
 - **Use an existing community Forgejo MCP server.** Would avoid maintaining
   code, but was not evaluated in this change. Writing our own keeps the tool
-  surface limited to the operations requested and establishes the `mcp/`
+  surface limited to the operations requested and establishes the `mcps/`
   layout for servers that have no off-the-shelf equivalent.
 - **TypeScript MCP SDK with Node.js.** Equally capable; Python was chosen
   because the repository already uses Python for tooling and uv gives locked,
@@ -56,7 +56,7 @@ Gitea-compatible `/api/v1` REST API over TLS that the workstation trusts.
 
 ## Consequences
 
-- Adding a server means adding a directory under `mcp/`; the shared recipes pick
+- Adding a server means adding a directory under `mcps/`; the shared recipes pick
   it up automatically.
 - The MCP Python SDK 2.x is new and changed APIs from 1.x (`FastMCP` was renamed
   to `MCPServer`); dependency ranges are capped below the next major version and
@@ -70,4 +70,4 @@ Gitea-compatible `/api/v1` REST API over TLS that the workstation trusts.
 
 ## Related records
 
-- Implementation: [`mcp/forgejo/`](../../mcp/forgejo/), [`mcp.just`](../../mcp.just)
+- Implementation: [`mcps/forgejo/`](../../mcps/forgejo/), [`mcp.just`](../../mcp.just)

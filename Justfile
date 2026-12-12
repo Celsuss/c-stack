@@ -7,15 +7,18 @@ import 'mcp.just'
 default:
     @just --list
 
-# Install the exact artifacts in mise.lock; does not initialize Beads.
+# Install locked tools and select them as global defaults.
 setup:
     mise install --locked
+    python3 scripts/global_tools.py
 
 # Check configuration and tools without initializing the database.
 doctor: _main
     mise lock --check
     just --version
     mise exec --locked -- bd --version
+    mise exec --locked -- wt --version
+    mise exec --locked -- uv --version
     git remote get-url origin
     @if [ -f .beads/metadata.json ]; then mise exec --locked -- bd --readonly --sandbox dolt remote list; else echo 'Beads database not initialized; run beads-init to initialize task storage.'; fi
 

@@ -10,7 +10,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from .client import ForgejoClient, ForgejoError, Settings
+from forgejo_mcp.client import ForgejoClient, ForgejoError, Settings
 
 T = TypeVar("T")
 

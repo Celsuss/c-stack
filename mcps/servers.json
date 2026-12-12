@@ -1,0 +1,10 @@
+{
+  "forgejo": {
+    "project": "forgejo",
+    "script": "src/forgejo_mcp/server.py"
+  },
+  "org-roam": {
+    "project": "org-roam",
+    "script": "server.py"
+  }
+}
