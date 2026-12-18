@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `just setup` now selects all repository tools as global mise defaults so they
   work outside this checkout; setup requires Python 3.11+.
+- The org-roam MCP now tells agents the notes are the user's knowledge base and
+  when to search them, so they consult notes without being asked explicitly.
 
 ### Added
 
