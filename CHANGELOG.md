@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `release` skill to guide version selection, promoting `Unreleased` changelog
+  entries with comparison links, version manifest syncing, annotated Git
+  tagging, and optional forge release publication.
 - `in-your-own-words` skill from cursor/plugins (MIT): on `/in-your-own-words`,
   the agent restates the user's goals and problem before acting.
 - Standalone read-only org-roam MCP with note listing, literal search, and
