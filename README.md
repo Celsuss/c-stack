@@ -225,6 +225,12 @@ Harness formats follow the official documentation for
 `skills/` contains the canonical skills imported from `agent-lording-skills`,
 including its `_template/` scaffold. The imported skills and supporting scripts
 are covered by the original [Apache 2.0 license](skills/LICENSE).
+`in-your-own-words` is copied unchanged from
+[cursor/plugins](https://github.com/cursor/plugins/tree/dbf49813a39c1a5389c5e28cb8e4c1c2379e2454/pstack/skills/in-your-own-words)
+(pstack, commit `dbf4981`) under its own [MIT license](skills/in-your-own-words/LICENSE).
+It runs only when you call `/in-your-own-words`, and the agent then restates your
+goals before doing any work. Its `disable-model-invocation` flag is a Claude Code
+field; other harnesses may ignore it.
 Skill content is shared across Claude Code, Codex, OpenCode, and Antigravity.
 
 `skills-inactive/` holds skills excluded from installation and linting.

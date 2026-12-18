@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `in-your-own-words` skill from cursor/plugins (MIT): on `/in-your-own-words`,
+  the agent restates the user's goals and problem before acting.
 - Standalone read-only org-roam MCP with note listing, literal search, and
   paginated reading by path or ID; locked dependencies and client setup examples.
 - MCP setup, install, uninstall, list, status, and test recipes for Claude Code,
