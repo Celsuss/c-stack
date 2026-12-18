@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `conventional-commits` skill to format Git commit messages using Conventional
+  Commits 1.0.0 across supported harnesses.
 - `release` skill to guide version selection, promoting `Unreleased` changelog
   entries with comparison links, version manifest syncing, annotated Git
   tagging, and optional forge release publication.
