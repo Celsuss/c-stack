@@ -153,7 +153,7 @@ just mcp-uninstall
 ```
 
 `mcp-install` first installs the locked dependencies for every server declared in
-`mcps/servers.json` (currently `org-roam`), then merges registrations into the
+`mcps/servers.json` (currently `forgejo` and `org-roam`), then merges registrations into the
 four harnesses' user configuration files. No harness CLI needs to be installed
 to register its MCPs. Commands and arguments use absolute paths into this checkout
 and its Python environments, so clients can start them from any directory.
@@ -324,17 +324,20 @@ Create a token in Forgejo under *Settings → Applications* with the
 `write:issue` scope (`read:issue` for read-only use). Add `read:organization`
 to use organization labels. Write tools act as the token's owner.
 
-Register the server with Claude Code (adjust the repository path):
+Register the server in all harnesses with `just mcp-install` (see
+[MCP installation](#mcp-installation)). Do not also register it with
+`claude mcp add forgejo`: the installer skips a `forgejo` entry it did not
+create and reports an error.
 
-```sh
-claude mcp add forgejo --scope user \
-  -e FORGEJO_TOKEN="$FORGEJO_TOKEN" \
-  -- just -f ~/workspace/c-stack/Justfile forgejo
-```
-
-`claude mcp add -e` stores the token in plain text in `~/.claude.json`. To keep
-it out of that file, omit `-e` and export `FORGEJO_TOKEN` in the environment
-that starts Claude Code. Other harnesses can launch the same command over stdio.
+Registrations contain no token. The harness starts the server as a child
+process, and the server reads these variables from the environment it inherits.
+Export `FORGEJO_TOKEN` (and any overrides) in the shell or session environment
+that launches each harness, for example from a secret manager in your shell
+profile. Without a token the server exits at startup, while `mcp-status` still
+reports the registration as configured because it does not start servers.
+Adding an `env` table to a harness entry also works, but stores the token in
+plain text in that configuration file, and `mcp-uninstall` removes the entry
+together with its `env` table.
 
 ## Task storage
 
