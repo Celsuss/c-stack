@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `c-stack` stdlib Python CLI (`cli/`, `cli.just`) with `loop`, `prompts`, and
+  `config` subcommands, TOML user configuration (`~/.config/c-stack/config.toml`),
+  reusable prompt templates under `prompts/` (including `prompts/beads-epic.md`),
+  live terminal streaming of tool calls and assistant text deltas, safe `--auto`
+  defaults across `agy`, `claude`, `codex`, and `opencode` without `--yolo`
+  flags, and subprocess-only unsigned Git commits during loops.
 - `conventional-commits` skill to format Git commit messages using Conventional
   Commits 1.0.0 across supported harnesses.
 - `release` skill to guide version selection, promoting `Unreleased` changelog

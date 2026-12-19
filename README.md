@@ -1,9 +1,9 @@
 # c-stack
 
 A declarative, version-pinned home for my agentic development stack, including
-Beads task tracking, Worktrunk worktree management, and shared agent skills.
-It also provides read-only MCP access to org-roam. Mise manages installations
-and Justfile provides the workflow.
+Beads task tracking, Worktrunk worktree management, shared agent skills, custom
+MCP servers, and the `c-stack` CLI. Mise manages installations and Justfile
+provides the workflow.
 
 Run the commands below from the repository root with `just` on PATH.
 
@@ -342,6 +342,118 @@ Adding an `env` table to a harness entry also works, but stores the token in
 plain text in that configuration file, and `mcp-uninstall` removes the entry
 together with its `env` table.
 
+## c-stack CLI and prompt loops
+
+`cli/` provides the `c-stack` Python 3.11+ standard-library CLI for running
+reusable workflows from any project directory, both from terminals and from
+Emacs (for example via `M-x compile` or a terminal buffer). Architectural
+decisions are recorded in
+[ADR-0003](docs/adr/0003-c-stack-cli-and-prompt-loops.md), proposed for review.
+
+Install the CLI symlink into `~/.local/bin/c-stack` (ensure `~/.local/bin` is
+on `PATH`):
+
+```sh
+just cli-install
+just cli-status
+just cli-test
+```
+
+Use `just cli_bin_dir=/tmp/c-stack-bin cli-install` to stage installation in
+another directory, `just cli-list` to inspect the link, and `just cli-uninstall`
+to remove a link pointing into this repository. Installation never clobbers an
+existing non-symlink file. Edits to `cli/` and `prompts/` take effect
+immediately through the symlink.
+
+### Configuration
+
+`c-stack` reads optional TOML settings from `$C_STACK_CONFIG` or
+`${XDG_CONFIG_HOME:-~/.config}/c-stack/config.toml`. Built-in defaults apply
+when no file exists (`harness = "agy"`, `max_iterations = 10`,
+`stop_token = "LOOP_DONE"`, `auto = true`, `sign_commits = false`).
+
+```sh
+c-stack config init   # create a commented starter config.toml
+c-stack config show   # show config path and effective settings
+c-stack config path   # print the resolved config path
+```
+
+Example `~/.config/c-stack/config.toml`:
+
+```toml
+harness = "agy"
+
+[loop]
+max_iterations = 10
+stop_token = "LOOP_DONE"
+auto = true
+sign_commits = false
+
+# Optional custom harness or per-harness override:
+# [harnesses.my-agent]
+# command = ["my-agent", "run"]
+# auto_args = ["--auto"]
+# model_flag = "--model"
+# prompt_mode = "arg"
+```
+
+Precedence for the harness is `--harness` > `C_STACK_HARNESS` > `config.toml` >
+`agy`.
+
+### Prompt templates and `c-stack loop`
+
+Reusable prompt templates live in `prompts/<name>.md` (`_`-prefixed files are
+skipped as scaffolds). Templates support optional `---` frontmatter
+(`description`, `stop_token`, `max_iterations`) and `{{var}}` placeholders:
+
+```sh
+c-stack prompts
+c-stack prompts show beads-epic -v epic=Skycarve-82m
+```
+
+`c-stack loop` runs a prompt in a fresh non-interactive harness process on each
+iteration until the agent outputs the stop token on its own final non-empty
+line, `--until-cmd` exits `0`, or `--max-iterations` is reached. Templates are
+the default mode; ad-hoc prompts use `--prompt`, `--prompt-file`, or
+`--prompt-stdin`:
+
+```sh
+# Run the Beads epic template in any repository
+c-stack loop beads-epic -v epic=Skycarve-82m
+
+# Preview resolved command, environment overrides, and rendered prompt
+c-stack loop beads-epic -v epic=Skycarve-82m --dry-run
+
+# Override harness or pass extra harness flags after `--`
+c-stack loop beads-epic -v epic=Skycarve-82m --harness codex
+c-stack loop beads-epic -v epic=Skycarve-82m -- --effort high
+
+# Run an ad-hoc prompt with a custom stop token
+c-stack loop --prompt "Finish one task. Output 0 on the final line when none remain." --stop-token 0
+c-stack loop --prompt-file ./prompt.md --max-iterations 5 --log-dir /tmp/loop-logs
+```
+
+Built-in harnesses run in their safe auto mode by default (`--auto` is on,
+`--no-auto` disables it, and `--yolo` / permission-bypass flags are never used).
+Where supported (`agy` and `claude`), `c-stack loop` enables NDJSON streaming by
+default (`--no-stream` disables it) and renders live tool calls, command output
+previews, and assistant text deltas in the terminal while matching the stop
+token against the final response:
+
+| Harness | Command with `--auto` and `--stream` (default) |
+| --- | --- |
+| `agy` | `agy --mode auto --output-format stream-json --print <prompt>` |
+| `claude` | `claude --permission-mode auto --output-format stream-json --verbose --include-partial-messages -p <prompt>` |
+| `codex` | `codex exec --full-auto <prompt>` |
+| `opencode` | `opencode run <prompt>` |
+
+Committing is left to prompts. Inside `c-stack loop`, Git commit and tag signing
+are disabled for the subprocess via `GIT_CONFIG_COUNT` (`commit.gpgsign=false`,
+`tag.gpgsign=false`) and `GIT_TERMINAL_PROMPT=0` without modifying your Git
+config; pass `--sign-commits` to keep signing enabled. Exit codes are `0`
+(stopped cleanly), `1` (harness error or timeout), `2` (usage/config/template
+error), `3` (reached `--max-iterations`), and `130` (interrupted).
+
 ## Task storage
 
 Beads uses embedded Dolt locally and this repository's GitHub SSH remote for
@@ -394,6 +506,9 @@ just beads-bootstrap
 | `just forgejo-setup` | Install the Forgejo MCP server's locked dependencies |
 | `just forgejo-test` | Run the Forgejo MCP server's tests |
 | `just forgejo` | Run the Forgejo MCP server on stdio |
+| `just cli-install` | Symlink the `c-stack` CLI into `~/.local/bin` |
+| `just cli-status` | Check the `c-stack` CLI symlink installation |
+| `just cli-test` | Run unit tests for the `c-stack` CLI |
 
 Combined commands run sequentially and stop at the first failure. Git and
 Beads publication are separate operations, not an atomic transaction: if the

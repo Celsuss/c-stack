@@ -2,6 +2,7 @@ set shell := ["sh", "-eu", "-c"]
 
 import 'skills.just'
 import 'mcp.just'
+import 'cli.just'
 
 # List available commands.
 default:
