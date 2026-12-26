@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 from c_stack.harnesses import HarnessSpec
@@ -15,6 +16,7 @@ from c_stack.loop import (
     EXIT_MAX_ITERATIONS,
     EXIT_OK,
     matches_stop_token,
+    run_iteration,
     run_loop,
 )
 
@@ -131,6 +133,61 @@ if n == 3:
             )
             self.assertEqual(code, EXIT_ERROR)
             self.assertIn("timed out", err.getvalue())
+
+    def test_harness_runs_detached_from_controlling_terminal(self) -> None:
+        # Harnesses such as Claude Code switch /dev/tty to raw mode, which
+        # breaks newline rendering, so the child must not share our session.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = _write_fake_harness(
+                root,
+                "import os\n"
+                "print(os.getsid(0), os.getpgid(0), os.getpid())\n",
+            )
+            result = run_iteration(
+                [sys.executable, str(script)],
+                stdin_text=None,
+                env=os.environ,
+                stdout_stream=io.StringIO(),
+                stderr_stream=io.StringIO(),
+            )
+            self.assertEqual(result.returncode, 0)
+            sid, pgid, pid = (int(v) for v in result.output.split())
+            self.assertNotEqual(sid, os.getsid(0))
+            self.assertEqual(sid, pid)
+            self.assertEqual(pgid, pid)
+
+    def test_timeout_stops_harness_descendants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid_file = root / "grandchild.pid"
+            script = _write_fake_harness(
+                root,
+                "import subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+                "time.sleep(30)\n",
+            )
+            result = run_iteration(
+                [sys.executable, str(script)],
+                stdin_text=None,
+                env=os.environ,
+                timeout_seconds=1,
+                stdout_stream=io.StringIO(),
+                stderr_stream=io.StringIO(),
+            )
+            self.assertTrue(result.timed_out)
+            grandchild = int(pid_file.read_text(encoding="utf-8"))
+            # The grandchild is reparented away from us, so poll for its exit.
+            for _ in range(50):
+                try:
+                    os.kill(grandchild, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(grandchild, 9)
+                self.fail("grandchild process survived the harness timeout")
 
     def test_loop_until_cmd_short_circuits_before_running_harness(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

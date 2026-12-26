@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import shlex
+import signal
 import subprocess
 import sys
 import threading
@@ -44,6 +46,23 @@ def matches_stop_token(output: str, stop_token: str) -> bool:
     return candidate == stop_token
 
 
+def _signal_process_group(proc: subprocess.Popen[str], sig: int) -> None:
+    try:
+        os.killpg(proc.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def _stop_process_group(proc: subprocess.Popen[str]) -> None:
+    """Terminate the harness and its descendants, escalating to SIGKILL."""
+    _signal_process_group(proc, signal.SIGTERM)
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        _signal_process_group(proc, signal.SIGKILL)
+        proc.wait()
+
+
 def run_iteration(
     argv: list[str],
     *,
@@ -56,7 +75,14 @@ def run_iteration(
     stderr_stream: TextIO | None = None,
     log_path: Path | None = None,
 ) -> IterationResult:
-    """Execute one non-interactive harness process while streaming and capturing stdout."""
+    """Execute one non-interactive harness process while streaming and capturing stdout.
+
+    The harness runs in its own session, so it has no controlling terminal.
+    Some harnesses (Claude Code) open ``/dev/tty`` and switch it to raw mode
+    even in non-interactive runs, which disables output post-processing and
+    turns every rendered newline into a line feed without a carriage return.
+    Interrupts and timeouts are forwarded to the whole process group.
+    """
     out = sys.stdout if stdout_stream is None else stdout_stream
     err = sys.stderr if stderr_stream is None else stderr_stream
 
@@ -72,6 +98,7 @@ def run_iteration(
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        start_new_session=True,
     )
 
     log_handle = log_path.open("w", encoding="utf-8") if log_path is not None else None
@@ -126,24 +153,14 @@ def run_iteration(
         try:
             returncode = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            _stop_process_group(proc)
             _join_readers()
             return IterationResult(returncode=None, output=processor.finish(), timed_out=True)
         _join_readers()
         final_output = processor.finish()
         return IterationResult(returncode=returncode, output=final_output, timed_out=False)
     except KeyboardInterrupt:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        _stop_process_group(proc)
         _join_readers()
         raise
     finally:

@@ -37,3 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Codex, OpenCode, and Antigravity, preserving unrelated harness configuration.
 - Pin Worktrunk in mise for trying worktree management, with setup documentation
   and a version check in `just doctor`.
+
+### Fixed
+
+- `c-stack loop` runs each harness in its own session without a controlling
+  terminal, so Claude Code can no longer switch the terminal to raw mode and
+  turn streamed output into a staircase of lines without carriage returns.
+  Timeouts and interrupts now stop the harness's whole process group.
