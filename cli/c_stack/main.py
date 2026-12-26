@@ -25,6 +25,7 @@ from .prompts import (
     parse_var_assignments,
     render_variables,
 )
+from .worktree import WorktreeError, create_worktree, default_worktree_name, plan_worktree
 
 
 def _split_passthrough(argv: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
@@ -162,6 +163,30 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Stream live tool calls and text deltas when supported by the harness (default: true)",
     )
     loop_parser.add_argument(
+        "-w",
+        "--worktree",
+        action="store_true",
+        help=(
+            "Run the loop in a Git worktree under <main checkout>/.c-stack/worktrees/ "
+            "(default: run in the current directory)"
+        ),
+    )
+    loop_parser.add_argument(
+        "--worktree-name",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Worktree directory name, also used as branch c-stack/NAME; implies "
+            "--worktree (default: template name plus variable values)"
+        ),
+    )
+    loop_parser.add_argument(
+        "--worktree-base",
+        default=None,
+        metavar="REF",
+        help="Commit-ish to branch a new worktree from; implies --worktree (default: HEAD)",
+    )
+    loop_parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print resolved harness command, settings, and rendered prompt without running",
@@ -272,6 +297,7 @@ def _cmd_loop(
     stdin_stream: TextIO,
     stdout_stream: TextIO,
     stderr_stream: TextIO,
+    cwd: Path,
 ) -> int:
     prompt, template_stop_token, template_max_iterations = _resolve_loop_prompt(
         args,
@@ -324,6 +350,23 @@ def _cmd_loop(
 
     extra_args = config.loop.harness_args + passthrough
 
+    loop_cwd: Path | None = None
+    worktree_note: str | None = None
+    if args.worktree or args.worktree_name is not None or args.worktree_base is not None:
+        name = args.worktree_name or default_worktree_name(
+            args.template, parse_var_assignments(args.var)
+        )
+        plan = plan_worktree(name, cwd=cwd, base_ref=args.worktree_base or "HEAD")
+        worktree_note = plan.describe()
+        loop_cwd = plan.path
+        if not args.dry_run:
+            create_worktree(plan, cwd=cwd)
+            verb = "reusing" if plan.action == "reuse" else "created"
+            stderr_stream.write(
+                f"[c-stack loop] {verb} worktree {plan.path} on branch {plan.branch}\n"
+            )
+            stderr_stream.flush()
+
     return run_loop(
         harness=harness,
         prompt=prompt,
@@ -338,6 +381,8 @@ def _cmd_loop(
         log_dir=args.log_dir,
         stream=args.stream,
         dry_run=args.dry_run,
+        cwd=loop_cwd,
+        worktree_note=worktree_note,
         base_env=env,
         stdout_stream=stdout_stream,
         stderr_stream=stderr_stream,
@@ -446,6 +491,7 @@ def main(
     stdin_stream: TextIO | None = None,
     stdout_stream: TextIO | None = None,
     stderr_stream: TextIO | None = None,
+    cwd: Path | None = None,
 ) -> int:
     """CLI entry point returning an integer exit code."""
     raw_argv = list(sys.argv[1:] if argv is None else argv)
@@ -493,6 +539,7 @@ def main(
                 stdin_stream=in_stream,
                 stdout_stream=out_stream,
                 stderr_stream=err_stream,
+                cwd=Path.cwd() if cwd is None else cwd,
             )
         if args.command == "prompts":
             return _cmd_prompts(args, env=run_env, stdout_stream=out_stream)
@@ -506,6 +553,6 @@ def main(
             )
         err_stream.write(f"c-stack: error: unknown command {args.command!r}\n")
         return EXIT_USAGE
-    except (ConfigError, PromptError, HarnessError) as exc:
+    except (ConfigError, PromptError, HarnessError, WorktreeError) as exc:
         err_stream.write(f"c-stack: error: {exc}\n")
         return EXIT_USAGE

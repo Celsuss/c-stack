@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `c-stack loop --worktree` (with `--worktree-name` and `--worktree-base`) runs
+  the loop in a Git worktree under `<main checkout>/.c-stack/worktrees/<name>`
+  on branch `c-stack/<name>`, reusing it on reruns; off by default.
 - `c-stack` stdlib Python CLI (`cli/`, `cli.just`) with `loop`, `prompts`, and
   `config` subcommands, TOML user configuration (`~/.config/c-stack/config.toml`),
   reusable prompt templates under `prompts/` (including `prompts/beads-epic.md`),

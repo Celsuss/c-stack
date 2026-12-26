@@ -433,6 +433,41 @@ c-stack loop --prompt "Finish one task. Output 0 on the final line when none rem
 c-stack loop --prompt-file ./prompt.md --max-iterations 5 --log-dir /tmp/loop-logs
 ```
 
+### Running a loop in a Git worktree
+
+By default `c-stack loop` runs in the current directory. Pass `-w`/`--worktree`
+to run every iteration in a dedicated Git worktree instead:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-c2u --max-iterations 4 --worktree
+```
+
+Worktrees live under the repository's main checkout (resolved even when you
+start from a linked worktree):
+
+```text
+<main checkout>/.c-stack/worktrees/<name>/   on branch c-stack/<name>
+```
+
+`<name>` defaults to the template name plus its variable values in kebab case
+(`beads-epic-lunagrove-c2u` above), or `loop-<timestamp>` for ad-hoc prompts.
+`--worktree-name NAME` sets it explicitly and `--worktree-base REF` picks the
+commit a new branch starts from (default `HEAD`); either flag implies
+`--worktree`. Rerunning with the same name reuses the registered worktree or
+checks out the existing `c-stack/<name>` branch, so an interrupted loop can
+resume. A directory at that path that is not a registered worktree, or a
+worktree on a different branch, is an error; nothing is overwritten.
+
+On first use, `/.c-stack/` is appended to the repository's local
+`.git/info/exclude` (unless already ignored), so target repositories need no
+tracked changes. `--until-cmd` also runs inside the worktree; a relative
+`--log-dir` stays relative to where you started. `--dry-run` shows the planned
+worktree without creating it. Beads shares the main checkout's database with
+worktrees automatically. c-stack does not remove worktrees; merge the branch,
+then clean up with `git worktree remove .c-stack/worktrees/<name>` and
+`git branch -d c-stack/<name>`. See
+[ADR-0004](docs/adr/0004-c-stack-loop-worktrees.md).
+
 Built-in harnesses run in their safe auto mode by default (`--auto` is on,
 `--no-auto` disables it, and `--yolo` / permission-bypass flags are never used).
 Where supported (`agy` and `claude`), `c-stack loop` enables NDJSON streaming by
@@ -451,8 +486,8 @@ Committing is left to prompts. Inside `c-stack loop`, Git commit and tag signing
 are disabled for the subprocess via `GIT_CONFIG_COUNT` (`commit.gpgsign=false`,
 `tag.gpgsign=false`) and `GIT_TERMINAL_PROMPT=0` without modifying your Git
 config; pass `--sign-commits` to keep signing enabled. Exit codes are `0`
-(stopped cleanly), `1` (harness error or timeout), `2` (usage/config/template
-error), `3` (reached `--max-iterations`), and `130` (interrupted).
+(stopped cleanly), `1` (harness error or timeout), `2` (usage/config/template/
+worktree error), `3` (reached `--max-iterations`), and `130` (interrupted).
 
 ## Task storage
 

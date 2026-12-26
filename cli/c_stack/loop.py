@@ -166,6 +166,7 @@ def format_dry_run(
     timeout_seconds: int,
     until_cmd: str | None,
     log_dir: Path | None,
+    worktree_note: str | None = None,
 ) -> str:
     """Format a human-readable summary of a planned loop without running it."""
     # Replace the rendered prompt argument in the command preview so long
@@ -189,6 +190,8 @@ def format_dry_run(
         lines.append(f"until_cmd:      {until_cmd}")
     if log_dir is not None:
         lines.append(f"log_dir:        {log_dir}")
+    if worktree_note is not None:
+        lines.append(f"worktree:       {worktree_note}")
     if not sign_commits:
         lines.append(
             "git_env:        commit.gpgsign=false, tag.gpgsign=false, GIT_TERMINAL_PROMPT=0"
@@ -215,6 +218,7 @@ def run_loop(
     stream: bool = True,
     dry_run: bool = False,
     cwd: Path | None = None,
+    worktree_note: str | None = None,
     base_env: Mapping[str, str] | None = None,
     stdout_stream: TextIO | None = None,
     stderr_stream: TextIO | None = None,
@@ -247,6 +251,7 @@ def run_loop(
                 timeout_seconds=timeout_seconds,
                 until_cmd=until_cmd,
                 log_dir=log_dir,
+                worktree_note=worktree_note,
             )
         )
         out.flush()
