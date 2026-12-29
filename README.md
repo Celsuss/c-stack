@@ -396,17 +396,237 @@ to use organization labels. Write tools act as the token's owner.
 Register the server in all harnesses with `just mcp-install` (see
 [MCP installation](#mcp-installation)). Do not also register it with
 `claude mcp add forgejo`: the installer skips a `forgejo` entry it did not
-create and reports an error.
+create and reports an error, and `-e` flags can expose the token in shell
+history.
 
-Registrations contain no token. The harness starts the server as a child
-process, and the server reads these variables from the environment it inherits.
-Export `FORGEJO_TOKEN` (and any overrides) in the shell or session environment
-that launches each harness, for example from a secret manager in your shell
-profile. Without a token the server exits at startup, while `mcp-status` still
-reports the registration as configured because it does not start servers.
-Adding an `env` table to a harness entry also works, but stores the token in
-plain text in that configuration file, and `mcp-uninstall` removes the entry
-together with its `env` table.
+#### Adding `FORGEJO_TOKEN` without agents reading it
+
+`just mcp-install` writes registrations with no token. To give the Forgejo MCP
+server `FORGEJO_TOKEN` (and any `FORGEJO_URL` or `FORGEJO_CA_BUNDLE` overrides)
+without exposing the token to agents:
+
+- **Configure manually outside any agent session.** Never paste `FORGEJO_TOKEN`
+  into an agent chat or ask an agent to edit harness configs for you.
+- **Do not export `FORGEJO_TOKEN` in your shell profile (`~/.bashrc`,
+  `~/.zshrc`, etc.).** Harnesses whose shell tools inherit your environment
+  (Claude Code, OpenCode, Antigravity) would let an agent read it via `env` or
+  `printenv`. Instead, scope it to the `forgejo` MCP server entry so only the
+  `forgejo` subprocess receives it.
+- **Lock down file permissions and agent file access.** Ensure any config or
+  secret file holding a token is `chmod 600`, and apply the per-harness
+  read-deny and sandbox settings below.
+- **Restart or reload each harness** after editing its configuration.
+
+Adding `env`, `env_vars`, or `environment` to an installed `forgejo` entry keeps
+its `just mcp-status` state as `ok` and is preserved by subsequent
+`just mcp-install` runs. `just mcp-status` does not start servers, so it reports
+`ok` even when the token is missing or invalid (without a token, the server
+exits at startup). `just mcp-uninstall` removes the entire `forgejo` entry
+together with its environment block.
+
+> **Security boundary:** Built-in read-deny rules protect each harness's file
+> tools, and OS sandboxes protect sandboxed shell commands. Any agent granted
+> **unsandboxed shell execution** (for example approving sandbox bypass, running
+> with unrestricted/YOLO permissions, or using a harness whose bash tool has no
+> OS read-denial sandbox) can read files owned by your user. Keep the token
+> least-privileged (`read:issue` or `write:issue` only) and rotate it if an
+> agent ever gains access.
+
+**Claude Code** (`~/.claude.json` and `~/.claude/settings.json`)
+
+1. Edit `~/.claude.json` (`chmod 600 ~/.claude.json`) and add `"env"` to the
+   existing `mcpServers.forgejo` entry (keep the `command` and `args` written by
+   `just mcp-install`). Only the `forgejo` MCP subprocess receives
+   `FORGEJO_TOKEN`, not Claude's Bash tool. Avoid `"${FORGEJO_TOKEN}"` with a
+   shell-exported variable, since Claude's Bash tool inherits your shell
+   environment.
+
+   ```json
+   "forgejo": {
+     "type": "stdio",
+     "command": "/path/to/c-stack/mcps/forgejo/.venv/bin/python",
+     "args": [
+       "/path/to/c-stack/mcps/forgejo/src/forgejo_mcp/server.py"
+     ],
+     "env": {
+       "FORGEJO_TOKEN": "<your-token>"
+     }
+   }
+   ```
+
+2. In `~/.claude/settings.json`, block **both** built-in file tools
+   (`permissions.deny`) and sandboxed Bash commands
+   (`sandbox.filesystem.denyRead`) from reading `~/.claude.json` (keep
+   `sandbox.enabled` true, because `permissions.deny` alone does not block
+   unsandboxed Bash):
+
+   ```json
+   {
+     "permissions": {
+       "deny": [
+         "Read(~/.claude.json)",
+         "Edit(~/.claude.json)"
+       ]
+     },
+     "sandbox": {
+       "enabled": true,
+       "filesystem": {
+         "denyRead": [
+           "~/.claude.json"
+         ]
+       }
+     }
+   }
+   ```
+
+**Codex** (`~/.codex/config.toml`)
+
+Codex strips most ambient variables when launching MCP servers unless forwarded
+via `env_vars` or set in `[mcp_servers.forgejo.env]`, and its `workspace-write`
+sandbox restricts writes outside the workspace rather than reads across `$HOME`.
+
+- **Strongest isolation (no token in `config.toml`):** enable Codex's default
+  secret-name exclusions (`ignore_default_excludes = false`, which strips
+  `*KEY*`, `*SECRET*`, and `*TOKEN*` variables from agent shell commands) and
+  forward `FORGEJO_TOKEN` only to the `forgejo` MCP server with `env_vars`:
+
+  ```toml
+  [shell_environment_policy]
+  ignore_default_excludes = false
+
+  [mcp_servers.forgejo]
+  command = "/path/to/c-stack/mcps/forgejo/.venv/bin/python"
+  args = ["/path/to/c-stack/mcps/forgejo/src/forgejo_mcp/server.py"]
+  env_vars = ["FORGEJO_TOKEN"]
+  ```
+
+  Inject `FORGEJO_TOKEN` only into the `codex` process at launch (for example
+  via a secret manager such as `op run` or a wrapper script—not in `~/.bashrc`
+  or `~/.zprofile`, which login shells can re-source). This keeps the token both
+  off disk in `config.toml` and out of the agent's shell environment.
+
+- **Simpler setup (no launch wrapper, including `c-stack loop --harness codex`):**
+  add `[mcp_servers.forgejo.env]` directly in `~/.codex/config.toml`
+  (`chmod 600 ~/.codex/config.toml`):
+
+  ```toml
+  [mcp_servers.forgejo]
+  command = "/path/to/c-stack/mcps/forgejo/.venv/bin/python"
+  args = ["/path/to/c-stack/mcps/forgejo/src/forgejo_mcp/server.py"]
+
+  [mcp_servers.forgejo.env]
+  FORGEJO_TOKEN = "<your-token>"
+  ```
+
+  This keeps `FORGEJO_TOKEN` out of the agent's shell environment, though under
+  Codex's default `workspace-write` sandbox a shell command can still read
+  `~/.codex/config.toml`.
+
+**OpenCode** (`~/.config/opencode/opencode.json` or `opencode.jsonc`)
+
+1. Store the raw token in a dedicated `0600` file outside your dotfiles (so it
+   stays out of `opencode.json(c)` itself):
+
+   ```sh
+   install -d -m 700 ~/.config/forgejo
+   (umask 077 && cat > ~/.config/forgejo/token)
+   # paste the token, press Enter, then Ctrl-D
+   ```
+
+2. Reference that file in the `forgejo` entry's `"environment"` using
+   OpenCode's `{file:...}` substitution (avoid `{env:FORGEJO_TOKEN}` from a
+   shell profile, because OpenCode's bash tool inherits your shell environment),
+   and deny reading both the token file and OpenCode's config.
+
+   For **OpenCode V1** (the `c-stack` default, under `mcp.forgejo`):
+
+   ```jsonc
+   {
+     "mcp": {
+       "forgejo": {
+         "type": "local",
+         "command": [
+           "/path/to/c-stack/mcps/forgejo/.venv/bin/python",
+           "/path/to/c-stack/mcps/forgejo/src/forgejo_mcp/server.py"
+         ],
+         "environment": {
+           "FORGEJO_TOKEN": "{file:~/.config/forgejo/token}"
+         }
+       }
+     },
+     "permission": {
+       "external_directory": "ask",
+       "read": {
+         "*": "allow",
+         "~/.config/forgejo/**": "deny",
+         "~/.config/opencode/opencode.json*": "deny"
+       }
+     }
+   }
+   ```
+
+   For **OpenCode V2** (`just mcp_opencode_format=v2 mcp-install`), put the same
+   `forgejo` entry under `mcp.servers.forgejo` and use the ordered `permissions`
+   array (last matching rule wins):
+
+   ```jsonc
+   {
+     "permissions": [
+       { "action": "external_directory", "resource": "*", "effect": "ask" },
+       { "action": "read", "resource": "*", "effect": "allow" },
+       { "action": "read", "resource": "~/.config/forgejo/**", "effect": "deny" },
+       { "action": "read", "resource": "~/.config/opencode/opencode.json*", "effect": "deny" }
+     ]
+   }
+   ```
+
+   Note that OpenCode's `read` permission rules do not OS-sandbox its bash tool;
+   keep bash commands reviewed (`"bash": "ask"`) or run OpenCode inside an
+   external OS sandbox if you need kernel-level read isolation.
+
+**Antigravity** (`~/.gemini/config/mcp_config.json` and `~/.gemini/antigravity-cli/settings.json`)
+
+1. Antigravity does not expand `${VAR}` in `mcp_config.json`. Edit
+   `~/.gemini/config/mcp_config.json` (`chmod 600 ~/.gemini/config/mcp_config.json`)
+   and add `"env"` to the existing `mcpServers.forgejo` entry (never leave
+   `"FORGEJO_TOKEN": ""` as an empty string, which clears any inherited value).
+   Only the `forgejo` MCP subprocess receives `FORGEJO_TOKEN`.
+
+   ```json
+   "forgejo": {
+     "command": "/path/to/c-stack/mcps/forgejo/.venv/bin/python",
+     "args": [
+       "/path/to/c-stack/mcps/forgejo/src/forgejo_mcp/server.py"
+     ],
+     "env": {
+       "FORGEJO_TOKEN": "<your-token>"
+     }
+   }
+   ```
+
+2. Block agents from reading `~/.gemini/config/mcp_config.json`:
+   - **Terminal commands:** Antigravity's terminal sandbox blocks reading files
+     outside the workspace (including `~/.gemini/config/mcp_config.json`) by
+     default unless you explicitly approve a sandbox bypass.
+   - **Antigravity CLI (`agy`) `read_file` tool:** add a `permissions.deny` rule
+     in `~/.gemini/antigravity-cli/settings.json` targeting only
+     `mcp_config.json` (do **not** deny `~/.gemini/**`, which would also block
+     reading installed skills under `~/.gemini/config/skills/`). `Deny` takes
+     precedence over `Allow` and also blocks writes to that path:
+
+     ```json
+     {
+       "permissions": {
+         "deny": [
+           "read_file(~/.gemini/config/mcp_config.json)"
+         ]
+       }
+     }
+     ```
+
+   - **Antigravity App / IDE:** configure the same `read_file` deny rule under
+     **Settings → Permissions** (App permission rules are stored separately from
+     `~/.gemini/antigravity-cli/settings.json`).
 
 ## c-stack CLI and prompt loops
 
