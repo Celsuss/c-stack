@@ -1,4 +1,8 @@
 {
+  "comfyui": {
+    "project": "comfyui",
+    "script": "src/comfyui_mcp/server.py"
+  },
   "forgejo": {
     "project": "forgejo",
     "script": "src/forgejo_mcp/server.py"

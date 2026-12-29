@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- ComfyUI MCP server (`mcps/comfyui/`, `comfyui-setup`, `comfyui-test`,
+  `comfyui`, registered in `mcps/servers.json`) for generating FLUX.2 [Klein]
+  4B assets, running arbitrary API workflows, uploading images, inspecting
+  models/nodes, wake-safe `llama-swap` status checks, and explicit GPU unload
+  without WebSockets or idle polling.
 - `c-stack loop --worktree` (with `--worktree-name` and `--worktree-base`) runs
   the loop in a Git worktree under `<main checkout>/.c-stack/worktrees/<name>`
   on branch `c-stack/<name>`, reusing it on reruns; off by default.

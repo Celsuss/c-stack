@@ -153,7 +153,7 @@ just mcp-uninstall
 ```
 
 `mcp-install` first installs the locked dependencies for every server declared in
-`mcps/servers.json` (currently `forgejo` and `org-roam`), then merges registrations into the
+`mcps/servers.json` (currently `comfyui`, `forgejo`, and `org-roam`), then merges registrations into the
 four harnesses' user configuration files. No harness CLI needs to be installed
 to register its MCPs. Commands and arguments use absolute paths into this checkout
 and its Python environments, so clients can start them from any directory.
@@ -290,12 +290,78 @@ Python interpreter and virtual environments. Architecture decisions for these
 servers are recorded in [ADR-0002](docs/adr/0002-custom-mcp-servers-as-uv-python-projects.md).
 
 ```sh
+just comfyui-setup  # install the ComfyUI server's locked dependencies
+just comfyui-test   # run the ComfyUI server's tests
 just forgejo-setup  # install the Forgejo server's locked dependencies
 just forgejo-test   # run the Forgejo server's tests
 ```
 
 To add a server, create `mcps/<name>/` with a `pyproject.toml`, a `tests/`
 directory, and a lockfile from `mise exec --locked -- uv lock`.
+
+### ComfyUI
+
+`mcps/comfyui` connects coding harnesses to the homelab ComfyUI instance hosted
+behind `llama-swap`'s `/comfyui` scale-to-zero proxy (`comfyui_auto`). Its
+design constraints are documented in
+[ADR-0005](docs/adr/0005-comfyui-mcp-scale-to-zero-and-flux2-workflow.md).
+
+| Tool | Behavior |
+| --- | --- |
+| `generate_image` | Text-to-image using the split FLUX.2 [Klein] 4B workflow (`distilled` 4-step default or `base` 20-step with negative prompts); saves PNGs locally and optionally returns MCP image blocks |
+| `run_workflow` | Run an arbitrary ComfyUI API-format workflow dict or local JSON file, poll via HTTP, download outputs, and report node execution errors cleanly |
+| `upload_image` | Upload a local image to ComfyUI's input directory for img2img, reference, or upscale workflows |
+| `list_models` | List ComfyUI model categories (`/models`) or model files in a category (`/models/{category}`) |
+| `get_node_info` | Fetch a node's exact input/output schema (`/object_info/{node_class}`) or search nodes by substring |
+| `get_status` | Wake-safe status check via `GET {LLAMA_SWAP_URL}/running`; queries `/queue` and `/system_stats` only when `comfyui_auto` is already running |
+| `unload_comfyui` | Immediately unload `comfyui_auto` in `llama-swap` to scale ComfyUI down to 0 and free GPU VRAM |
+
+Scale-to-zero behavior:
+- Uses HTTP polling (`GET /history/{prompt_id}`) only while a job is running;
+  never opens `/ws` and runs zero background heartbeats when idle so ComfyUI can
+  hit its idle TTL and scale to 0.
+- The first waking request after idle triggers a ~20–60s cold start; the
+  default 300s timeout covers pod startup and generation.
+- `generate_image` defaults to `return_image=false` so game assets are saved
+  directly to disk without filling model context with base64 images.
+
+Configuration comes from environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `COMFYUI_BASE_URL` | `https://llama-swap.homelab.local/comfyui` | ComfyUI proxy base URL (LAN, Tailscale `https://llama-swap.tail5517c5.ts.net/comfyui`, or in-cluster) |
+| `LLAMA_SWAP_URL` | derived from `COMFYUI_BASE_URL` without `/comfyui` | Root `llama-swap` URL for wake-safe `/running` checks and explicit unload |
+| `COMFYUI_TIMEOUT_SECONDS` | `300` | Cold-start + generation timeout in seconds |
+| `COMFYUI_DEFAULT_OUTPUT_DIR` | unset | Fallback local directory for saving generated images when `output_path`/`output_dir` is omitted |
+| `COMFYUI_CA_BUNDLE` | system trust store + `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` | Explicit CA certificate bundle or directory for private TLS CAs |
+| `COMFYUI_TLS_VERIFY` | `true` | Set to `false` to disable TLS certificate verification |
+
+Register the server in Claude Code, Codex, OpenCode, and Antigravity with:
+
+```sh
+just mcp-install
+```
+
+For harnesses outside `just mcp-install` (such as Pi or custom MCP clients),
+launch the locked environment directly over stdio (adjust paths for your
+checkout and add optional `env` overrides such as `COMFYUI_BASE_URL` for
+Tailscale):
+
+```json
+{
+  "mcpServers": {
+    "comfyui": {
+      "command": "/home/celsuss/workspace/c-stack/mcps/comfyui/.venv/bin/python",
+      "args": [
+        "/home/celsuss/workspace/c-stack/mcps/comfyui/src/comfyui_mcp/server.py"
+      ],
+      "env": {
+        "COMFYUI_BASE_URL": "https://llama-swap.homelab.local/comfyui"
+      }
+    }
+  }
+}
+```
 
 ### Forgejo
 
@@ -538,6 +604,9 @@ just beads-bootstrap
 | `just git-push` | Push Git commits from `main` to `origin/main` |
 | `just beads-push` | Publish committed task history |
 | `just push` | Run `git-push`, then `beads-push` |
+| `just comfyui-setup` | Install the ComfyUI MCP server's locked dependencies |
+| `just comfyui-test` | Run the ComfyUI MCP server's tests |
+| `just comfyui` | Run the ComfyUI MCP server on stdio |
 | `just forgejo-setup` | Install the Forgejo MCP server's locked dependencies |
 | `just forgejo-test` | Run the Forgejo MCP server's tests |
 | `just forgejo` | Run the Forgejo MCP server on stdio |

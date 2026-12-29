@@ -51,3 +51,15 @@ forgejo:
 # Run the Forgejo MCP tests against a mocked Forgejo API.
 forgejo-test:
     mise exec --locked -- uv run --locked --directory "{{ mcp_repo }}/mcps/forgejo" pytest -q
+
+# Install only the locked ComfyUI MCP dependencies.
+comfyui-setup:
+    mise exec --locked -- uv sync --locked --directory "{{ mcp_repo }}/mcps/comfyui"
+
+# Run the ComfyUI MCP server on stdio.
+comfyui:
+    @mise exec --locked -- uv run --locked --directory "{{ mcp_repo }}/mcps/comfyui" comfyui-mcp
+
+# Run the ComfyUI MCP tests against a mocked ComfyUI/llama-swap API.
+comfyui-test:
+    mise exec --locked -- uv run --locked --directory "{{ mcp_repo }}/mcps/comfyui" pytest -q
