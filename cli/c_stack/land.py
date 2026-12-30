@@ -9,17 +9,15 @@ conflicts or fix a failing check. See ADR-0007.
 
 from __future__ import annotations
 
-import collections
 import contextlib
 from dataclasses import dataclass
 import fcntl
-import json
 from pathlib import Path
 import subprocess
-import tomllib
 from typing import Callable, Iterator, Mapping, TextIO
 
-from .loop import _stop_process_group
+from .repo_config import REPO_CONFIG_NAME, RepoConfigError, has_just_test, load_repo_config
+from .shell import EXIT_COMMAND_NOT_FOUND, run_shell
 from .worktree import (
     WorktreeError,
     WorktreePlan,
@@ -32,11 +30,6 @@ LOCK_NAME = "c-stack-land.lock"
 RESOLVE_TEMPLATE = "land-resolve"
 FIX_TEMPLATE = "land-fix"
 PUSH_ATTEMPTS = 3
-OUTPUT_TAIL_LINES = 200
-REPO_CONFIG_NAME = ".c-stack.toml"
-_REPO_LAND_KEYS = frozenset({"check_cmd"})
-_JUSTFILE_NAMES = ("justfile", "Justfile", ".justfile")
-EXIT_COMMAND_NOT_FOUND = 127
 
 # (template name, template variables, working directory) -> agent reported success
 AgentRunner = Callable[[str, dict[str, str], Path], bool]
@@ -82,89 +75,6 @@ def resolve_target(main_checkout: Path, settings: LandSettings) -> str:
     return "main"
 
 
-def _repo_check_cmd(root: Path) -> tuple[bool, str | None]:
-    """Return (found, check_cmd) from the repository's `.c-stack.toml`."""
-    path = root / REPO_CONFIG_NAME
-    if not path.is_file():
-        return False, None
-    try:
-        with path.open("rb") as handle:
-            data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise LandError(f"failed to read {path}: {exc}") from exc
-    land = data.get("land", {})
-    if not isinstance(land, dict):
-        raise LandError(f"{path}: [land] must be a table")
-    unknown = set(land) - _REPO_LAND_KEYS
-    if unknown:
-        raise LandError(f"{path}: unknown keys in [land]: {', '.join(sorted(unknown))}")
-    if "check_cmd" not in land:
-        return False, None
-    value = land["check_cmd"]
-    if not isinstance(value, str):
-        raise LandError(f"{path}: land.check_cmd must be a string")
-    return True, value.strip() or None
-
-
-def render_repo_config(check_cmd: str | None) -> str:
-    """Return starter `.c-stack.toml` text; check_cmd None leaves it commented."""
-    if check_cmd is None:
-        check_line = (
-            "# check_cmd = \"just test\"   # unset: `just test` if the justfile has a\n"
-            "#                             # test recipe, else land without a check"
-        )
-    else:
-        # A JSON string is a valid TOML basic string.
-        check_line = f"check_cmd = {json.dumps(check_cmd)}"
-    return (
-        "# c-stack repository configuration (commit this file)\n"
-        "#\n"
-        "# Per-user defaults belong in ~/.config/c-stack/config.toml instead.\n"
-        "\n"
-        "[land]\n"
-        "# Shell command run in the worktree after merging, before pushing.\n"
-        "# An empty string disables the check for this repository.\n"
-        f"{check_line}\n"
-    )
-
-
-def init_repo_config(
-    cwd: Path, *, check_cmd: str | None = None, force: bool = False
-) -> tuple[Path, str | None]:
-    """Write a starter `.c-stack.toml` at the repository root of cwd.
-
-    Without check_cmd, uses `just test` when the root justfile has a `test`
-    recipe. Returns (path written, check command written or None).
-    """
-    root = Path(_git(["rev-parse", "--show-toplevel"], cwd).stdout.strip())
-    path = root / REPO_CONFIG_NAME
-    if path.exists() and not force:
-        raise LandError(f"{path} already exists (pass --force to overwrite)")
-    if check_cmd is None and _has_just_test(root):
-        check_cmd = "just test"
-    path.write_text(render_repo_config(check_cmd), encoding="utf-8")
-    return path, check_cmd
-
-
-def _has_just_test(root: Path) -> bool:
-    """True when root itself (not a parent) has a justfile with a `test` recipe."""
-    for name in _JUSTFILE_NAMES:
-        justfile = root / name
-        if not justfile.is_file():
-            continue
-        try:
-            result = subprocess.run(
-                ["just", "--justfile", str(justfile), "--working-directory", str(root), "--show", "test"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except FileNotFoundError:
-            return False
-        return result.returncode == 0
-    return False
-
-
 def resolve_check(root: Path, settings: LandSettings) -> tuple[str | None, str]:
     """Return (check command or None, where it came from) for the tree at root.
 
@@ -175,10 +85,13 @@ def resolve_check(root: Path, settings: LandSettings) -> tuple[str | None, str]:
         return None, "--no-check"
     if settings.check_cmd:
         return settings.check_cmd, "--check"
-    found, check_cmd = _repo_check_cmd(root)
-    if found:
-        return check_cmd, REPO_CONFIG_NAME
-    if _has_just_test(root):
+    try:
+        check_cmd = load_repo_config(root).check_cmd
+    except RepoConfigError as exc:
+        raise LandError(str(exc)) from exc
+    if check_cmd is not None:
+        return check_cmd or None, REPO_CONFIG_NAME
+    if has_just_test(root):
         return "just test", "justfile test recipe"
     return None, f"no {REPO_CONFIG_NAME} check_cmd or justfile test recipe"
 
@@ -239,41 +152,6 @@ def _land_lock(main_checkout: Path, err: TextIO) -> Iterator[None]:
             yield
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def _run_check(
-    check_cmd: str,
-    worktree: Path,
-    env: Mapping[str, str],
-    out: TextIO,
-) -> tuple[int, str]:
-    """Run the check command, streaming its output and keeping the tail."""
-    proc = subprocess.Popen(
-        check_cmd,
-        shell=True,
-        cwd=str(worktree),
-        env=dict(env),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        start_new_session=True,
-    )
-    tail: collections.deque[str] = collections.deque(maxlen=OUTPUT_TAIL_LINES)
-    assert proc.stdout is not None
-    try:
-        with proc.stdout:
-            for line in proc.stdout:
-                out.write(line)
-                out.flush()
-                tail.append(line)
-        returncode = proc.wait()
-    except KeyboardInterrupt:
-        _stop_process_group(proc)
-        raise
-    return returncode, "".join(tail)
 
 
 class _Lander:
@@ -378,7 +256,7 @@ class _Lander:
             return
         for attempt in range(self.settings.fix_attempts + 1):
             _log(self.err, f"running check: {check_cmd} (from {source})")
-            returncode, output = _run_check(check_cmd, self.worktree, self.env, self.out)
+            returncode, output = run_shell(check_cmd, self.worktree, self.env, self.out)
             if returncode == 0:
                 return
             if returncode == EXIT_COMMAND_NOT_FOUND:
@@ -495,7 +373,7 @@ class _Lander:
             raise LandError(f"remote {self.settings.remote!r} does not exist (use --no-push to land locally)")
 
         with _land_lock(self.main, self.err):
-            create_worktree(self.plan, cwd=self.main)
+            create_worktree(self.plan, cwd=self.main, run_setup=True, env=self.env, out=self.out)
             if _merge_in_progress(self.worktree):
                 raise LandError(f"{self.worktree} has a merge in progress; finish or abort it first")
             current = _git(["symbolic-ref", "--quiet", "HEAD"], self.worktree, check=False).stdout.strip()

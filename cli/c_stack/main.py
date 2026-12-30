@@ -24,7 +24,6 @@ from .land import (
     LandError,
     LandSettings,
     describe_land,
-    init_repo_config,
     land_branch,
     land_env,
     resolve_target,
@@ -44,6 +43,12 @@ from .prompts import (
     load_template,
     parse_var_assignments,
     render_variables,
+)
+from .repo_config import (
+    REPO_CONFIG_NAME,
+    RepoConfig,
+    init_repo_config,
+    load_repo_config_for,
 )
 from .worktree import (
     BRANCH_PREFIX,
@@ -362,6 +367,23 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     repo_init_parser.add_argument(
+        "--harness",
+        default=None,
+        metavar="NAME",
+        help="Agent harness for this repository (default: left commented out)",
+    )
+    repo_init_parser.add_argument(
+        "--model",
+        default=None,
+        help="Model for --harness in this repository (requires --harness)",
+    )
+    repo_init_parser.add_argument(
+        "--setup",
+        default=None,
+        metavar="CMD",
+        help="Shell command run once in each new loop worktree, e.g. 'uv sync'",
+    )
+    repo_init_parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite an existing .c-stack.toml",
@@ -453,7 +475,9 @@ def _cmd_loop(
         stdin_stream=stdin_stream,
     )
 
-    agent = _resolve_agent(args, config, passthrough, env=env)
+    agent = _resolve_agent(
+        args, config, passthrough, env=env, repo=load_repo_config_for(cwd)
+    )
     max_iterations = (
         args.max_iterations
         if args.max_iterations is not None
@@ -505,7 +529,7 @@ def _cmd_loop(
                 agent, args, env=env, stdout_stream=stdout_stream, stderr_stream=stderr_stream
             )
         if not args.dry_run:
-            create_worktree(plan, cwd=cwd)
+            create_worktree(plan, cwd=cwd, run_setup=True, env=env, out=stderr_stream)
             verb = "reusing" if plan.action == "reuse" else "created"
             stderr_stream.write(
                 f"[c-stack loop] {verb} worktree {plan.path} on branch {plan.branch}\n"
@@ -570,12 +594,13 @@ def _resolve_agent(
     passthrough: tuple[str, ...],
     *,
     env: Mapping[str, str],
+    repo: RepoConfig,
 ) -> _AgentOptions:
-    harness_name = args.harness or env.get("C_STACK_HARNESS") or config.harness
+    harness_name, source = _effective_harness(args.harness, env, config, repo)
     if harness_name not in config.harnesses:
         available = ", ".join(sorted(config.harnesses))
         raise HarnessError(
-            f"unknown harness {harness_name!r} (available: {available})"
+            f"unknown harness {harness_name!r} from {source} (available: {available})"
         )
     timeout_seconds = (
         config.loop.timeout_seconds if args.timeout is None else args.timeout
@@ -588,10 +613,42 @@ def _resolve_agent(
         sign_commits=(
             config.loop.sign_commits if args.sign_commits is None else args.sign_commits
         ),
-        model=args.model if args.model is not None else config.loop.model,
+        model=_effective_model(args.model, harness_name, config, repo),
         timeout_seconds=timeout_seconds,
         extra_args=config.loop.harness_args + passthrough,
     )
+
+
+def _effective_harness(
+    flag: str | None, env: Mapping[str, str], config: AppConfig, repo: RepoConfig
+) -> tuple[str, str]:
+    """Return (harness, source): flag, $C_STACK_HARNESS, repo, user config."""
+    if flag:
+        return flag, "--harness"
+    if env.get("C_STACK_HARNESS"):
+        return env["C_STACK_HARNESS"], "$C_STACK_HARNESS"
+    if repo.harness:
+        return repo.harness, str(repo.path)
+    if config.source_path is not None:
+        return config.harness, str(config.source_path)
+    return config.harness, "built-in default"
+
+
+def _effective_model(
+    flag: str | None, harness: str, config: AppConfig, repo: RepoConfig
+) -> str | None:
+    """--model, else the repo model when its harness runs, else the user model.
+
+    A model name belongs to a harness: when the repository picks a harness the
+    user config does not use, the user's model is not passed to it.
+    """
+    if flag is not None:
+        return flag
+    if repo.harness is not None and harness == repo.harness:
+        if repo.model is not None:
+            return repo.model
+        return config.loop.model if config.harness == harness else None
+    return config.loop.model
 
 
 def _resolve_land_settings(args: argparse.Namespace, config: AppConfig) -> LandSettings:
@@ -703,7 +760,9 @@ def _cmd_land(
     if plan.action == "create":
         raise WorktreeError(f"branch {plan.branch} does not exist; nothing to land")
     settings = _resolve_land_settings(args, config)
-    agent = _resolve_agent(args, config, passthrough, env=env)
+    agent = _resolve_agent(
+        args, config, passthrough, env=env, repo=load_repo_config_for(cwd)
+    )
     if args.dry_run:
         target = resolve_target(plan.main_checkout, settings)
         stdout_stream.write(f"worktree:       {plan.describe()}\n")
@@ -779,16 +838,29 @@ def _cmd_prompts(
 
 
 def _cmd_init(args: argparse.Namespace, *, stdout_stream: TextIO, cwd: Path) -> int:
-    try:
-        path, check_cmd = init_repo_config(cwd, check_cmd=args.check, force=args.force)
-    except LandError as exc:
-        raise ConfigError(str(exc)) from exc
+    path, repo = init_repo_config(
+        cwd,
+        harness=args.harness,
+        model=args.model,
+        setup_cmd=args.setup,
+        check_cmd=args.check,
+        force=args.force,
+    )
     stdout_stream.write(f"created {path}\n")
-    if check_cmd is None:
-        stdout_stream.write("land check: not set (edit [land] check_cmd)\n")
-    else:
-        stdout_stream.write(f"land check: {check_cmd or '(disabled)'}\n")
+    _write_repo_settings(repo, stdout_stream)
     return EXIT_OK
+
+
+def _write_repo_settings(repo: RepoConfig, out: TextIO) -> None:
+    def shown(value: str | None) -> str:
+        if value is None:
+            return "(not set)"
+        return value or "(disabled)"
+
+    out.write(f"repo.harness:   {shown(repo.harness)}\n")
+    out.write(f"repo.model:     {shown(repo.model)}\n")
+    out.write(f"repo.setup:     {shown(repo.setup_cmd)}\n")
+    out.write(f"repo.check:     {shown(repo.check_cmd)}\n")
 
 
 def _cmd_config(
@@ -798,6 +870,7 @@ def _cmd_config(
     *,
     env: Mapping[str, str],
     stdout_stream: TextIO,
+    cwd: Path,
 ) -> int:
     action = args.config_action or "show"
     if action == "path":
@@ -815,24 +888,33 @@ def _cmd_config(
         return EXIT_OK
 
     if action == "show":
-        effective_harness = env.get("C_STACK_HARNESS") or config.harness
+        repo = load_repo_config_for(cwd)
+        effective_harness, harness_source = _effective_harness(None, env, config, repo)
         status = "loaded" if config.source_path is not None else "not found (using defaults)"
         stdout_stream.write(f"config_file:    {config_path} ({status})\n")
-        stdout_stream.write(f"harness:        {effective_harness}\n")
+        stdout_stream.write(
+            f"repo_config:    {repo.path or f'no {REPO_CONFIG_NAME} in this repository'}\n"
+        )
+        stdout_stream.write(f"harness:        {effective_harness} (from {harness_source})\n")
         stdout_stream.write(f"harnesses:      {', '.join(sorted(config.harnesses))}\n")
         stdout_stream.write(f"max_iterations: {config.loop.max_iterations}\n")
         stdout_stream.write(f"stop_token:     {config.loop.stop_token}\n")
         stdout_stream.write(f"auto:           {str(config.loop.auto).lower()}\n")
         stdout_stream.write(f"sign_commits:   {str(config.loop.sign_commits).lower()}\n")
         stdout_stream.write(f"timeout:        {config.loop.timeout_seconds}s\n")
-        if config.loop.model:
-            stdout_stream.write(f"model:          {config.loop.model}\n")
+        model = _effective_model(None, effective_harness, config, repo)
+        if model:
+            stdout_stream.write(f"model:          {model}\n")
         land = config.land
         stdout_stream.write(f"land.target:    {land.branch or '(remote HEAD, else main)'}\n")
         stdout_stream.write(f"land.remote:    {land.remote}\n")
         stdout_stream.write(f"land.push:      {str(land.push).lower()}\n")
         stdout_stream.write(f"land.cleanup:   {str(land.cleanup).lower()}\n")
         stdout_stream.write(f"land.fix_attempts: {land.fix_attempts}\n")
+        if repo.setup_cmd is not None:
+            stdout_stream.write(f"worktree.setup: {repo.setup_cmd or '(disabled)'}\n")
+        if repo.check_cmd is not None:
+            stdout_stream.write(f"land.check:     {repo.check_cmd or '(disabled)'}\n")
         return EXIT_OK
 
     raise ConfigError(f"unknown config action: {action!r}")
@@ -922,6 +1004,7 @@ def main(
                 config,
                 env=run_env,
                 stdout_stream=out_stream,
+                cwd=Path.cwd() if cwd is None else cwd,
             )
         err_stream.write(f"c-stack: error: unknown command {args.command!r}\n")
         return EXIT_USAGE

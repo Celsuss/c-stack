@@ -15,6 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- The repository `.c-stack.toml` can set the agent `harness` and its
+  `model` as top-level keys (precedence: `--harness`, `C_STACK_HARNESS`, repository,
+  user config) and a `[worktree] setup_cmd` run once in each new loop worktree;
+  a failed setup removes the new worktree. `c-stack init` gains `--harness`,
+  `--model`, and `--setup`, and `c-stack config show` reports which file chose
+  the harness. Permission settings (`auto`, `sign_commits`, `harness_args`,
+  `[harnesses]`, `[loop]`) are refused in repository files.
 - `c-stack init` writes a starter `.c-stack.toml` at the repository root, with
   `[land] check_cmd` from `--check`, else `just test` when the root justfile
   has a `test` recipe, else commented out; `--force` overwrites an existing

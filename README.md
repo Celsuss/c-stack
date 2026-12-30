@@ -498,8 +498,51 @@ sign_commits = false
 # prompt_mode = "arg"
 ```
 
-Precedence for the harness is `--harness` > `C_STACK_HARNESS` > `config.toml` >
-`agy`.
+Precedence for the harness is `--harness` > `C_STACK_HARNESS` >
+the repository's `.c-stack.toml` > `config.toml` > `agy`.
+
+### Repository settings (`.c-stack.toml`)
+
+A repository can commit a `.c-stack.toml` at its root for settings that belong
+to the project rather than to you. Create it with `c-stack init`, run anywhere
+inside the repository; settings you do not pass are written commented out:
+
+```sh
+c-stack init                                         # starter file
+c-stack init --harness claude --model opus --setup "uv sync" --check "uv run pytest"
+c-stack init --force                                 # overwrite an existing file
+c-stack config show                                  # shows which file set the harness
+```
+
+```toml
+harness = "claude"        # agent for this project
+model = "opus"            # used only when the harness above runs
+
+[worktree]
+setup_cmd = "uv sync"     # run once in each new loop worktree
+
+[land]
+check_cmd = "uv run pytest"   # see "Landing a loop branch"
+```
+
+- `harness` overrides your `config.toml` default, but `--harness` and
+  `C_STACK_HARNESS` still win. It must be a built-in harness or one defined in
+  your `config.toml`.
+- `model` requires `harness`. A model name only means something to one
+  harness, so it applies only when that harness runs; likewise your
+  `config.toml` model is not passed to a different harness chosen by the
+  repository. `--model` always wins.
+- Settings that control what an agent may do (`auto`, `sign_commits`,
+  `harness_args`, `[harnesses]`) and the rest of `[loop]` are refused here and
+  stay in `config.toml`, so a cloned repository cannot change an agent's
+  permissions or command line.
+- `harness` and `model` are top-level because they apply to every command that
+  runs an agent (loops, and the agents a landing starts), not only to loops.
+  Tables group settings for one feature.
+
+`harness` and `model` are read from the checkout you run `c-stack` in;
+`setup_cmd` and `check_cmd` are read from the worktree's committed files. See
+[ADR-0008](docs/adr/0008-repository-c-stack-toml.md).
 
 ### Prompt templates and `c-stack loop`
 
@@ -558,6 +601,13 @@ commit a new branch starts from (default `HEAD`); either flag implies
 checks out the existing `c-stack/<name>` branch, so an interrupted loop can
 resume. A directory at that path that is not a registered worktree, or a
 worktree on a different branch, is an error; nothing is overwritten.
+
+A new worktree has no dependencies or build output. If the repository's
+committed `.c-stack.toml` sets `[worktree] setup_cmd` (for example `uv sync`
+or `npm ci`), it runs once in each newly added worktree, before the first
+iteration or before a landing recreates the worktree; reused worktrees skip it.
+If setup fails, the new worktree (and its branch, if it was just created) is
+removed; `c-stack loop` exits with code `2`, and a landing fails with code `4`.
 
 On first use, `/.c-stack/` is appended to the repository's local
 `.git/info/exclude` (unless already ignored), so target repositories need no
@@ -626,16 +676,9 @@ match wins:
    Only the worktree's own justfile counts, not one in a parent directory.
 4. No check: c-stack lands anyway and prints a warning.
 
-Create the repository file with `c-stack init`, run anywhere inside the
-repository. It writes `.c-stack.toml` at the root with `check_cmd` set from
-`--check`, else `"just test"` when the root justfile has a `test` recipe, else
-left commented out. It refuses to overwrite an existing file unless `--force`
-is given:
-
-```sh
-c-stack init                          # detect `just test` or leave it unset
-c-stack init --check "uv run pytest"  # set the check explicitly
-```
+`c-stack init` writes `check_cmd` from `--check`, else `"just test"` when the
+root justfile has a `test` recipe, else leaves it commented out (see
+[Repository settings](#repository-settings-c-stacktoml)).
 
 Set the remaining defaults per user in `config.toml`; flags override them per
 run:
