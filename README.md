@@ -564,10 +564,194 @@ On first use, `/.c-stack/` is appended to the repository's local
 tracked changes. `--until-cmd` also runs inside the worktree; a relative
 `--log-dir` stays relative to where you started. `--dry-run` shows the planned
 worktree without creating it. Beads shares the main checkout's database with
-worktrees automatically. c-stack does not remove worktrees; merge the branch,
-then clean up with `git worktree remove .c-stack/worktrees/<name>` and
+worktrees automatically. Worktrees are kept until the branch lands (below);
+to clean up by hand, merge the branch, then run
+`git worktree remove .c-stack/worktrees/<name>` and
 `git branch -d c-stack/<name>`. See
 [ADR-0004](docs/adr/0004-c-stack-loop-worktrees.md).
+
+### Landing a loop branch
+
+`--land` (alias `--merge`) merges the worktree branch into the target branch
+after the loop finishes, pushes it, and removes the worktree and branch. It
+implies `--worktree`, so parallel loops on different epics land one after
+another:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-9bn --max-iterations 4 --land
+
+# Land (or retry landing) a branch by hand
+c-stack land beads-epic -v epic=Lunagrove-9bn   # same name derivation as loop
+c-stack land beads-epic-lunagrove-9bn --dry-run
+```
+
+Landing only starts when the loop ends with exit code `0`. It then:
+
+1. Waits for any other landing in the repository (a lock in the Git directory).
+2. Fetches the target branch (`origin`'s HEAD branch, else `main`) and creates
+   one `--no-ff` merge commit of `c-stack/<name>` on top of it, inside the
+   worktree.
+3. If the merge conflicts, runs an agent with
+   [`prompts/land-resolve.md`](prompts/land-resolve.md) to resolve it.
+4. Runs the repository's check command (below) in the worktree. If it fails,
+   runs an agent with [`prompts/land-fix.md`](prompts/land-fix.md) to commit a
+   fix, then checks again (`--fix-attempts`, default 2). A check that cannot
+   start (exit 127, command not found) fails the landing without an agent.
+5. Pushes to the remote without force, starting over from a fresh fetch if
+   someone else pushed meanwhile.
+6. Fast-forwards your local target branch. Your root checkout is updated in
+   place when it is on that branch; no `git pull` is needed. If it has
+   unpushed commits or local edits to the changed files, it is left alone with
+   a warning.
+7. Removes the worktree and deletes the branch.
+
+If any step fails, the worktree is put back on its branch, nothing is pushed,
+and `c-stack` exits with code `4`; fix the problem and rerun `c-stack land`.
+The agents use the same harness options as the loop (`--harness`, `--model`,
+`--auto`, passthrough after `--`).
+
+The check command is chosen per repository, from the merged tree. The first
+match wins:
+
+1. `--check CMD`, or `--no-check` to land without a check.
+2. `check_cmd` in a `.c-stack.toml` committed at the repository root. An empty
+   string disables the check for that repository:
+
+   ```toml
+   [land]
+   check_cmd = "just test test-release"
+   ```
+
+3. `just test`, when the repository root has a justfile with a `test` recipe.
+   Only the worktree's own justfile counts, not one in a parent directory.
+4. No check: c-stack lands anyway and prints a warning.
+
+Set the remaining defaults per user in `config.toml`; flags override them per
+run:
+
+```toml
+[land]
+remote = "origin"
+# branch = "main"         # default: the remote's HEAD branch, else main
+push = true               # --no-push merges into the local branch only
+cleanup = true            # --no-cleanup keeps the worktree and branch
+fix_attempts = 2
+```
+
+`--check CMD` and `--no-check`, `--into BRANCH`, `--remote NAME`,
+`--push/--no-push`, `--cleanup/--no-cleanup`, and `--fix-attempts N` work on
+both `loop --land` and `land`. See
+[ADR-0007](docs/adr/0007-landing-loop-worktree-branches.md).
+
+#### Landing examples
+
+Work through an epic and land it when it is done. Run this from the
+repository's root checkout:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-9bn --max-iterations 4 --land
+```
+
+A successful run ends with output like this (paths and hashes shortened):
+
+```text
+[c-stack loop] stop token 'EPIC_DONE' matched on iteration 3; done.
+[c-stack land] merging c-stack/beads-epic-lunagrove-9bn into main (3f2a9c1b7d40)
+[c-stack land] running check: just test (from justfile test recipe)
+...
+[c-stack land] pushed 8be41d0c95a2 to origin/main
+[c-stack land] fast-forwarded main in /home/me/workspace/lunagrove
+[c-stack land] removed worktree /home/me/workspace/lunagrove/.c-stack/worktrees/beads-epic-lunagrove-9bn
+[c-stack land] deleted branch c-stack/beads-epic-lunagrove-9bn
+[c-stack land] landed c-stack/beads-epic-lunagrove-9bn into main
+```
+
+Run several epics in parallel, one terminal each. Each loop works in its own
+worktree. When two finish at the same time, the second waits for the first to
+land, then merges on top of it and runs the check against both epics:
+
+```sh
+# terminal 1
+c-stack loop beads-epic -v epic=Lunagrove-9bn --max-iterations 4 --land
+# terminal 2
+c-stack loop beads-epic -v epic=Lunagrove-c2u --max-iterations 4 --land
+```
+
+Preview what would happen, including the target branch and which check
+command would run and why, without changing anything:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --dry-run
+c-stack land beads-epic -v epic=Lunagrove-9bn --dry-run
+```
+
+Choose the check for one run, or skip it:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --check "just test test-release"
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --no-check
+```
+
+Configure the check once for a repository that does not use `just test`, by
+committing a `.c-stack.toml` at its root:
+
+```toml
+# Python project
+[land]
+check_cmd = "uv run pytest"
+```
+
+```toml
+# Makefile project
+[land]
+check_cmd = "make lint test"
+```
+
+Land into another branch, land only locally without pushing, or keep the
+worktree and branch afterwards for inspection:
+
+```sh
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --into develop
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --no-push
+c-stack loop beads-epic -v epic=Lunagrove-9bn --land --no-cleanup
+```
+
+Use a different harness or model for the conflict and fix agents when landing
+by hand. The same options apply to `loop --land`, where they are shared with
+the loop:
+
+```sh
+c-stack land beads-epic -v epic=Lunagrove-9bn --harness claude --model opus
+c-stack land beads-epic-lunagrove-9bn --fix-attempts 0   # never start a fix agent
+```
+
+What to do after the loop exits:
+
+| Exit code | Meaning | Next step |
+| --- | --- | --- |
+| `0` | Landed (or the branch was already in the target) | Nothing; `main` is pushed and up to date locally |
+| `3` | The loop reached `--max-iterations` before `EPIC_DONE`; nothing was landed | Rerun the same `loop` command to continue in the same worktree, or land the partial work with `c-stack land` |
+| `4` | Landing failed; the branch, the remote, and your `main` are unchanged | Read the `[c-stack land]` lines, fix the cause, then rerun `c-stack land` |
+
+For example, if `just test` still failed after both fix attempts, fix it in the
+worktree and land again:
+
+```sh
+cd .c-stack/worktrees/beads-epic-lunagrove-9bn
+just test                # reproduce and fix the failure, then commit it
+cd -
+c-stack land beads-epic -v epic=Lunagrove-9bn
+```
+
+`c-stack land` accepts the worktree name (`beads-epic-lunagrove-9bn`), the
+branch name (`c-stack/beads-epic-lunagrove-9bn`), or the template name with the
+same `-v` variables as the loop. It works for any loop branch, including ones
+created with `--worktree` but without `--land`.
+
+If a landing warns that local `main` was left unchanged, the remote already has
+the epic. Your root checkout had unpushed commits on `main`, or uncommitted
+edits to files the epic changed. Commit or stash your work, then run
+`git pull` to catch up.
 
 Built-in harnesses run in their safe auto mode by default (`--auto` is on,
 `--no-auto` disables it, and `--yolo` / permission-bypass flags are never used).
@@ -588,7 +772,8 @@ are disabled for the subprocess via `GIT_CONFIG_COUNT` (`commit.gpgsign=false`,
 `tag.gpgsign=false`) and `GIT_TERMINAL_PROMPT=0` without modifying your Git
 config; pass `--sign-commits` to keep signing enabled. Exit codes are `0`
 (stopped cleanly), `1` (harness error or timeout), `2` (usage/config/template/
-worktree error), `3` (reached `--max-iterations`), and `130` (interrupted).
+worktree error), `3` (reached `--max-iterations`), `4` (landing failed), and
+`130` (interrupted).
 
 ## Task storage
 

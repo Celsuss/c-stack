@@ -37,7 +37,9 @@ Drivers:
 - Ignore `/.c-stack/` through the repository's local `info/exclude` unless an
   ignore rule already covers it.
 - Run every iteration and `--until-cmd` with the worktree as working
-  directory. Never remove worktrees or branches automatically.
+  directory. Never remove worktrees or branches automatically. (Changed by
+  [ADR-0007](0007-landing-loop-worktree-branches.md): branches that land are
+  removed with their worktrees.)
 
 ## Alternatives considered
 
@@ -67,5 +69,7 @@ Drivers:
 ## Related records
 
 - [ADR-0003](0003-c-stack-cli-and-prompt-loops.md)
+- [ADR-0007](0007-landing-loop-worktree-branches.md) automates merging, pushing,
+  and cleanup
 - Implementation: [`cli/c_stack/worktree.py`](../../cli/c_stack/worktree.py),
   [`cli/c_stack/main.py`](../../cli/c_stack/main.py)

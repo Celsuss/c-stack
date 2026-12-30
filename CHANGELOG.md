@@ -15,6 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `c-stack land` and `c-stack loop --land` (alias `--merge`) merge a finished
+  worktree branch into the target branch as one `--no-ff` merge commit, run a
+  check command such as `just test`, push, fast-forward the local branch, and
+  remove the worktree and branch. Landings in a repository run one at a time,
+  and agents run only to resolve conflicts (`prompts/land-resolve.md`) or fix a
+  failing check (`prompts/land-fix.md`). The check comes from `--check`, a
+  committed `.c-stack.toml` (`[land] check_cmd`), or a justfile `test` recipe;
+  `--no-check` skips it. User defaults live in a new `[land]` config table; a
+  failed landing exits with code `4` and leaves the branch intact.
 - Remote Streamable HTTP MCP server support in `mcps/servers.json` and
   `scripts/mcp/manage.py` across Claude Code, Codex, OpenCode (V1/V2), and
   Antigravity, plus the `modelibr` registration (`https://modelibr.homelab.local/mcp`)

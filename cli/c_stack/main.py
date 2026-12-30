@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import sys
@@ -15,8 +16,26 @@ from .config import (
     default_config_path,
     load_config,
 )
-from .harnesses import HarnessError
-from .loop import EXIT_ERROR, EXIT_OK, EXIT_USAGE, run_loop
+from .harnesses import HarnessError, HarnessSpec, build_subprocess_env
+from .land import (
+    FIX_TEMPLATE,
+    RESOLVE_TEMPLATE,
+    AgentRunner,
+    LandError,
+    LandSettings,
+    describe_land,
+    land_branch,
+    land_env,
+    resolve_target,
+)
+from .loop import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_LAND_FAILED,
+    EXIT_OK,
+    EXIT_USAGE,
+    run_loop,
+)
 from .prompts import (
     PromptError,
     default_prompts_dir,
@@ -25,7 +44,14 @@ from .prompts import (
     parse_var_assignments,
     render_variables,
 )
-from .worktree import WorktreeError, create_worktree, default_worktree_name, plan_worktree
+from .worktree import (
+    BRANCH_PREFIX,
+    WorktreeError,
+    WorktreePlan,
+    create_worktree,
+    default_worktree_name,
+    plan_worktree,
+)
 
 
 def _split_passthrough(argv: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
@@ -35,6 +61,104 @@ def _split_passthrough(argv: Sequence[str]) -> tuple[list[str], tuple[str, ...]]
         idx = items.index("--")
         return items[:idx], tuple(items[idx + 1 :])
     return items, ()
+
+
+def _add_agent_options(parser: argparse.ArgumentParser) -> None:
+    """Options selecting and configuring the agent harness."""
+    parser.add_argument(
+        "-H",
+        "--harness",
+        default=None,
+        help="Agent harness to run (default from config or agy)",
+    )
+    parser.add_argument(
+        "--auto",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Pass the harness's safe auto permission flag (default: true; never uses --yolo)",
+    )
+    parser.add_argument(
+        "--sign-commits",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Allow Git commit signing inside the loop (default: false)",
+    )
+    parser.add_argument(
+        "-m",
+        "--model",
+        default=None,
+        help="Model name forwarded to the harness",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        metavar="SECONDS",
+        help="Per-iteration timeout in seconds (0 disables timeout)",
+    )
+    parser.add_argument(
+        "--prompts-dir",
+        type=Path,
+        default=None,
+        help="Override the prompt templates directory",
+    )
+    parser.add_argument(
+        "--stream",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Stream live tool calls and text deltas when supported by the harness (default: true)",
+    )
+
+
+def _add_land_options(parser: argparse.ArgumentParser) -> None:
+    """Options controlling how a branch is landed (defaults from [land] config)."""
+    parser.add_argument(
+        "--into",
+        default=None,
+        metavar="BRANCH",
+        help="Target branch to land into (default: config, remote HEAD, or main)",
+    )
+    parser.add_argument(
+        "--remote",
+        default=None,
+        metavar="NAME",
+        help="Remote to fetch from and push to (default: config or origin)",
+    )
+    parser.add_argument(
+        "--push",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Fetch the target first and push the result (default: true)",
+    )
+    check_group = parser.add_mutually_exclusive_group()
+    check_group.add_argument(
+        "--check",
+        default=None,
+        metavar="CMD",
+        help=(
+            "Shell command run in the worktree after merging (default: [land] check_cmd "
+            "in the repository's .c-stack.toml, else `just test` if the justfile has a "
+            "test recipe, else no check)"
+        ),
+    )
+    check_group.add_argument(
+        "--no-check",
+        action="store_true",
+        help="Land without running a check command",
+    )
+    parser.add_argument(
+        "--cleanup",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Remove the worktree and branch after landing (default: true)",
+    )
+    parser.add_argument(
+        "--fix-attempts",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Agent attempts to fix a failing check (default: config or 2)",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -95,12 +219,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Template variable assignment (repeatable)",
     )
     loop_parser.add_argument(
-        "-H",
-        "--harness",
-        default=None,
-        help="Agent harness to run (default from config or agy)",
-    )
-    loop_parser.add_argument(
         "-n",
         "--max-iterations",
         type=int,
@@ -113,31 +231,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Final-line token that stops the loop (default: template > config > LOOP_DONE)",
     )
-    loop_parser.add_argument(
-        "--auto",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Pass the harness's safe auto permission flag (default: true; never uses --yolo)",
-    )
-    loop_parser.add_argument(
-        "--sign-commits",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Allow Git commit signing inside the loop (default: false)",
-    )
-    loop_parser.add_argument(
-        "-m",
-        "--model",
-        default=None,
-        help="Model name forwarded to the harness",
-    )
-    loop_parser.add_argument(
-        "--timeout",
-        type=int,
-        default=None,
-        metavar="SECONDS",
-        help="Per-iteration timeout in seconds (0 disables timeout)",
-    )
+    _add_agent_options(loop_parser)
     loop_parser.add_argument(
         "--until-cmd",
         default=None,
@@ -149,18 +243,6 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Write each iteration's stdout to DIR/iteration-NNN.log",
-    )
-    loop_parser.add_argument(
-        "--prompts-dir",
-        type=Path,
-        default=None,
-        help="Override the prompt templates directory",
-    )
-    loop_parser.add_argument(
-        "--stream",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Stream live tool calls and text deltas when supported by the harness (default: true)",
     )
     loop_parser.add_argument(
         "-w",
@@ -187,9 +269,54 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Commit-ish to branch a new worktree from; implies --worktree (default: HEAD)",
     )
     loop_parser.add_argument(
+        "--land",
+        "--merge",
+        dest="land",
+        action="store_true",
+        help=(
+            "After the stop token matches, land the worktree branch into the target "
+            "branch (see `c-stack land`); implies --worktree"
+        ),
+    )
+    _add_land_options(loop_parser)
+    loop_parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print resolved harness command, settings, and rendered prompt without running",
+    )
+
+    # --- land ---
+    land_parser = subparsers.add_parser(
+        "land",
+        help="Merge a finished loop worktree branch into the target branch, push, and clean up",
+        description=(
+            "Merge branch c-stack/NAME into the latest target branch as one --no-ff merge "
+            "commit, run the check command, push, fast-forward the local target branch, "
+            "and remove the worktree and branch. Agents run only to resolve conflicts or "
+            "fix a failing check."
+        ),
+    )
+    land_parser.add_argument(
+        "name",
+        help=(
+            "Worktree name or branch (c-stack/NAME); with -v, a template name whose "
+            "variables derive the name like `c-stack loop`"
+        ),
+    )
+    land_parser.add_argument(
+        "-v",
+        "--var",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Template variables used to derive the worktree name (repeatable)",
+    )
+    _add_agent_options(land_parser)
+    _add_land_options(land_parser)
+    land_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would be landed without changing anything",
     )
 
     # --- prompts ---
@@ -305,14 +432,7 @@ def _cmd_loop(
         stdin_stream=stdin_stream,
     )
 
-    harness_name = args.harness or env.get("C_STACK_HARNESS") or config.harness
-    if harness_name not in config.harnesses:
-        available = ", ".join(sorted(config.harnesses))
-        raise HarnessError(
-            f"unknown harness {harness_name!r} (available: {available})"
-        )
-    harness = config.harnesses[harness_name]
-
+    agent = _resolve_agent(args, config, passthrough, env=env)
     max_iterations = (
         args.max_iterations
         if args.max_iterations is not None
@@ -337,28 +457,32 @@ def _cmd_loop(
     if not stop_token:
         raise ConfigError("--stop-token must not be empty")
 
-    auto = config.loop.auto if args.auto is None else args.auto
-    sign_commits = (
-        config.loop.sign_commits if args.sign_commits is None else args.sign_commits
-    )
-    model = args.model if args.model is not None else config.loop.model
-    timeout_seconds = (
-        config.loop.timeout_seconds if args.timeout is None else args.timeout
-    )
-    if timeout_seconds < 0:
-        raise ConfigError("--timeout must be >= 0")
-
-    extra_args = config.loop.harness_args + passthrough
-
     loop_cwd: Path | None = None
     worktree_note: str | None = None
-    if args.worktree or args.worktree_name is not None or args.worktree_base is not None:
+    land_note: str | None = None
+    plan: WorktreePlan | None = None
+    land_settings: LandSettings | None = None
+    if (
+        args.land
+        or args.worktree
+        or args.worktree_name is not None
+        or args.worktree_base is not None
+    ):
         name = args.worktree_name or default_worktree_name(
             args.template, parse_var_assignments(args.var)
         )
         plan = plan_worktree(name, cwd=cwd, base_ref=args.worktree_base or "HEAD")
         worktree_note = plan.describe()
         loop_cwd = plan.path
+        if args.land:
+            land_settings = _resolve_land_settings(args, config)
+            land_note = describe_land(
+                plan, land_settings, resolve_target(plan.main_checkout, land_settings)
+            )
+            # Fail before the loop starts if the land prompts are unusable.
+            land_runner = _make_land_agent(
+                agent, args, env=env, stdout_stream=stdout_stream, stderr_stream=stderr_stream
+            )
         if not args.dry_run:
             create_worktree(plan, cwd=cwd)
             verb = "reusing" if plan.action == "reuse" else "created"
@@ -367,23 +491,213 @@ def _cmd_loop(
             )
             stderr_stream.flush()
 
-    return run_loop(
-        harness=harness,
+    code = run_loop(
+        harness=agent.harness,
         prompt=prompt,
         stop_token=stop_token,
         max_iterations=max_iterations,
-        auto=auto,
-        sign_commits=sign_commits,
-        model=model,
-        extra_args=extra_args,
-        timeout_seconds=timeout_seconds,
+        auto=agent.auto,
+        sign_commits=agent.sign_commits,
+        model=agent.model,
+        extra_args=agent.extra_args,
+        timeout_seconds=agent.timeout_seconds,
         until_cmd=args.until_cmd,
         log_dir=args.log_dir,
         stream=args.stream,
         dry_run=args.dry_run,
         cwd=loop_cwd,
         worktree_note=worktree_note,
+        land_note=land_note,
         base_env=env,
+        stdout_stream=stdout_stream,
+        stderr_stream=stderr_stream,
+    )
+    if land_settings is None or plan is None or args.dry_run:
+        return code
+    if code != EXIT_OK:
+        stderr_stream.write(
+            f"[c-stack land] loop did not finish (exit {code}); not landing {plan.branch}\n"
+        )
+        stderr_stream.flush()
+        return code
+    # Re-plan: the worktree now exists, so this resolves to "reuse".
+    plan = plan_worktree(plan.path.name, cwd=cwd)
+    return _run_land(
+        plan,
+        land_settings,
+        land_runner,
+        env=env,
+        sign_commits=agent.sign_commits,
+        stdout_stream=stdout_stream,
+        stderr_stream=stderr_stream,
+    )
+
+
+@dataclass(frozen=True)
+class _AgentOptions:
+    harness: HarnessSpec
+    auto: bool
+    sign_commits: bool
+    model: str | None
+    timeout_seconds: int
+    extra_args: tuple[str, ...]
+
+
+def _resolve_agent(
+    args: argparse.Namespace,
+    config: AppConfig,
+    passthrough: tuple[str, ...],
+    *,
+    env: Mapping[str, str],
+) -> _AgentOptions:
+    harness_name = args.harness or env.get("C_STACK_HARNESS") or config.harness
+    if harness_name not in config.harnesses:
+        available = ", ".join(sorted(config.harnesses))
+        raise HarnessError(
+            f"unknown harness {harness_name!r} (available: {available})"
+        )
+    timeout_seconds = (
+        config.loop.timeout_seconds if args.timeout is None else args.timeout
+    )
+    if timeout_seconds < 0:
+        raise ConfigError("--timeout must be >= 0")
+    return _AgentOptions(
+        harness=config.harnesses[harness_name],
+        auto=config.loop.auto if args.auto is None else args.auto,
+        sign_commits=(
+            config.loop.sign_commits if args.sign_commits is None else args.sign_commits
+        ),
+        model=args.model if args.model is not None else config.loop.model,
+        timeout_seconds=timeout_seconds,
+        extra_args=config.loop.harness_args + passthrough,
+    )
+
+
+def _resolve_land_settings(args: argparse.Namespace, config: AppConfig) -> LandSettings:
+    land = config.land
+    fix_attempts = land.fix_attempts if args.fix_attempts is None else args.fix_attempts
+    if fix_attempts < 0:
+        raise ConfigError("--fix-attempts must be >= 0")
+    return LandSettings(
+        target=args.into or land.branch,
+        remote=args.remote or land.remote,
+        push=land.push if args.push is None else args.push,
+        check=not args.no_check,
+        check_cmd=(args.check or "").strip() or None,
+        cleanup=land.cleanup if args.cleanup is None else args.cleanup,
+        fix_attempts=fix_attempts,
+    )
+
+
+def _make_land_agent(
+    agent: _AgentOptions,
+    args: argparse.Namespace,
+    *,
+    env: Mapping[str, str],
+    stdout_stream: TextIO,
+    stderr_stream: TextIO,
+) -> AgentRunner:
+    prompts_dir = (
+        args.prompts_dir if args.prompts_dir is not None else default_prompts_dir(dict(env))
+    )
+    templates = {name: load_template(name, prompts_dir) for name in (RESOLVE_TEMPLATE, FIX_TEMPLATE)}
+
+    def run(template_name: str, variables: dict[str, str], cwd: Path) -> bool:
+        template = templates[template_name]
+        code = run_loop(
+            harness=agent.harness,
+            prompt=render_variables(template.body, variables, strict=True),
+            stop_token=template.stop_token or "LOOP_DONE",
+            max_iterations=1,
+            auto=agent.auto,
+            sign_commits=agent.sign_commits,
+            model=agent.model,
+            extra_args=agent.extra_args,
+            timeout_seconds=agent.timeout_seconds,
+            stream=args.stream,
+            cwd=cwd,
+            base_env=land_env(env),
+            stdout_stream=stdout_stream,
+            stderr_stream=stderr_stream,
+        )
+        if code == EXIT_INTERRUPTED:
+            raise KeyboardInterrupt
+        return code == EXIT_OK
+
+    return run
+
+
+def _run_land(
+    plan: WorktreePlan,
+    settings: LandSettings,
+    runner: AgentRunner,
+    *,
+    env: Mapping[str, str],
+    sign_commits: bool,
+    stdout_stream: TextIO,
+    stderr_stream: TextIO,
+) -> int:
+    target = resolve_target(plan.main_checkout, settings)
+    try:
+        land_branch(
+            plan,
+            settings,
+            target,
+            run_agent=runner,
+            env=build_subprocess_env(env, sign_commits=sign_commits),
+            out=stdout_stream,
+            err=stderr_stream,
+        )
+    except LandError as exc:
+        stderr_stream.write(
+            f"[c-stack land] could not land {plan.branch}: {exc}\n"
+            f"[c-stack land] the branch is unchanged; fix the problem and run "
+            f"`c-stack land {plan.path.name}`\n"
+        )
+        stderr_stream.flush()
+        return EXIT_LAND_FAILED
+    except KeyboardInterrupt:
+        stderr_stream.write("\n[c-stack land] interrupted.\n")
+        stderr_stream.flush()
+        return EXIT_INTERRUPTED
+    stderr_stream.write(f"[c-stack land] landed {plan.branch} into {target}\n")
+    stderr_stream.flush()
+    return EXIT_OK
+
+
+def _cmd_land(
+    args: argparse.Namespace,
+    config: AppConfig,
+    passthrough: tuple[str, ...],
+    *,
+    env: Mapping[str, str],
+    stdout_stream: TextIO,
+    stderr_stream: TextIO,
+    cwd: Path,
+) -> int:
+    name = args.name.removeprefix(BRANCH_PREFIX)
+    if args.var:
+        name = default_worktree_name(name, parse_var_assignments(args.var))
+    plan = plan_worktree(name, cwd=cwd)
+    if plan.action == "create":
+        raise WorktreeError(f"branch {plan.branch} does not exist; nothing to land")
+    settings = _resolve_land_settings(args, config)
+    agent = _resolve_agent(args, config, passthrough, env=env)
+    if args.dry_run:
+        target = resolve_target(plan.main_checkout, settings)
+        stdout_stream.write(f"worktree:       {plan.describe()}\n")
+        stdout_stream.write(f"land:           {describe_land(plan, settings, target)}\n")
+        stdout_stream.write(f"harness:        {agent.harness.name}\n")
+        return EXIT_OK
+    runner = _make_land_agent(
+        agent, args, env=env, stdout_stream=stdout_stream, stderr_stream=stderr_stream
+    )
+    return _run_land(
+        plan,
+        settings,
+        runner,
+        env=env,
+        sign_commits=agent.sign_commits,
         stdout_stream=stdout_stream,
         stderr_stream=stderr_stream,
     )
@@ -479,6 +793,12 @@ def _cmd_config(
         stdout_stream.write(f"timeout:        {config.loop.timeout_seconds}s\n")
         if config.loop.model:
             stdout_stream.write(f"model:          {config.loop.model}\n")
+        land = config.land
+        stdout_stream.write(f"land.target:    {land.branch or '(remote HEAD, else main)'}\n")
+        stdout_stream.write(f"land.remote:    {land.remote}\n")
+        stdout_stream.write(f"land.push:      {str(land.push).lower()}\n")
+        stdout_stream.write(f"land.cleanup:   {str(land.cleanup).lower()}\n")
+        stdout_stream.write(f"land.fix_attempts: {land.fix_attempts}\n")
         return EXIT_OK
 
     raise ConfigError(f"unknown config action: {action!r}")
@@ -508,9 +828,9 @@ def main(
         code = exc.code
         return int(code) if isinstance(code, int) else EXIT_ERROR
 
-    if passthrough and args.command != "loop":
+    if passthrough and args.command not in ("loop", "land"):
         err_stream.write(
-            f"c-stack: error: '--' passthrough arguments are only supported by 'loop'\n"
+            "c-stack: error: '--' passthrough arguments are only supported by 'loop' and 'land'\n"
         )
         return EXIT_USAGE
 
@@ -537,6 +857,16 @@ def main(
                 passthrough,
                 env=run_env,
                 stdin_stream=in_stream,
+                stdout_stream=out_stream,
+                stderr_stream=err_stream,
+                cwd=Path.cwd() if cwd is None else cwd,
+            )
+        if args.command == "land":
+            return _cmd_land(
+                args,
+                config,
+                passthrough,
+                env=run_env,
                 stdout_stream=out_stream,
                 stderr_stream=err_stream,
                 cwd=Path.cwd() if cwd is None else cwd,

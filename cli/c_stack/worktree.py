@@ -68,11 +68,18 @@ def default_worktree_name(
     return f"loop-{stamp}"
 
 
-def _git(args: list[str], cwd: Path, *, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(
+    args: list[str],
+    cwd: Path,
+    *,
+    check: bool = True,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
             ["git", "-C", str(cwd), *args],
             stdin=subprocess.DEVNULL,
+            env=dict(env) if env is not None else None,
             capture_output=True,
             text=True,
             encoding="utf-8",

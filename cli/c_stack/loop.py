@@ -19,6 +19,7 @@ EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 EXIT_MAX_ITERATIONS = 3
+EXIT_LAND_FAILED = 4
 EXIT_INTERRUPTED = 130
 
 
@@ -184,6 +185,7 @@ def format_dry_run(
     until_cmd: str | None,
     log_dir: Path | None,
     worktree_note: str | None = None,
+    land_note: str | None = None,
 ) -> str:
     """Format a human-readable summary of a planned loop without running it."""
     # Replace the rendered prompt argument in the command preview so long
@@ -209,6 +211,8 @@ def format_dry_run(
         lines.append(f"log_dir:        {log_dir}")
     if worktree_note is not None:
         lines.append(f"worktree:       {worktree_note}")
+    if land_note is not None:
+        lines.append(f"land:           {land_note}")
     if not sign_commits:
         lines.append(
             "git_env:        commit.gpgsign=false, tag.gpgsign=false, GIT_TERMINAL_PROMPT=0"
@@ -236,6 +240,7 @@ def run_loop(
     dry_run: bool = False,
     cwd: Path | None = None,
     worktree_note: str | None = None,
+    land_note: str | None = None,
     base_env: Mapping[str, str] | None = None,
     stdout_stream: TextIO | None = None,
     stderr_stream: TextIO | None = None,
@@ -269,6 +274,7 @@ def run_loop(
                 until_cmd=until_cmd,
                 log_dir=log_dir,
                 worktree_note=worktree_note,
+                land_note=land_note,
             )
         )
         out.flush()

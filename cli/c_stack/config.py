@@ -17,6 +17,8 @@ DEFAULT_STOP_TOKEN = "LOOP_DONE"
 DEFAULT_AUTO = True
 DEFAULT_SIGN_COMMITS = False
 DEFAULT_TIMEOUT_SECONDS = 0
+DEFAULT_LAND_REMOTE = "origin"
+DEFAULT_LAND_FIX_ATTEMPTS = 2
 
 STARTER_CONFIG = """\
 # c-stack CLI configuration
@@ -33,6 +35,16 @@ STARTER_CONFIG = """\
 # model = ""
 # harness_args = []
 
+# Landing finished worktree loops (`c-stack land`, `c-stack loop --land`)
+# The check command is per repository: `[land] check_cmd` in the repository's
+# .c-stack.toml, else `just test` when its justfile has a test recipe.
+[land]
+# remote = "origin"
+# branch = ""               # target branch; empty = remote HEAD, else "main"
+# push = true
+# cleanup = true            # remove the worktree and branch after landing
+# fix_attempts = 2          # agent attempts to fix a failing check
+
 # Example custom harness or per-harness override:
 # [harnesses.my-agent]
 # command = ["my-agent", "run"]
@@ -42,7 +54,10 @@ STARTER_CONFIG = """\
 # extra_args = []
 """
 
-_TOP_LEVEL_KEYS = frozenset({"harness", "loop", "harnesses"})
+_TOP_LEVEL_KEYS = frozenset({"harness", "loop", "harnesses", "land"})
+_LAND_KEYS = frozenset(
+    {"remote", "branch", "push", "cleanup", "fix_attempts"}
+)
 _LOOP_KEYS = frozenset(
     {
         "max_iterations",
@@ -84,9 +99,19 @@ class LoopConfig:
 
 
 @dataclass(frozen=True)
+class LandConfig:
+    remote: str = DEFAULT_LAND_REMOTE
+    branch: str | None = None
+    push: bool = True
+    cleanup: bool = True
+    fix_attempts: int = DEFAULT_LAND_FIX_ATTEMPTS
+
+
+@dataclass(frozen=True)
 class AppConfig:
     harness: str = DEFAULT_HARNESS
     loop: LoopConfig = field(default_factory=LoopConfig)
+    land: LandConfig = field(default_factory=LandConfig)
     harnesses: dict[str, HarnessSpec] = field(
         default_factory=lambda: dict(BUILTIN_HARNESSES)
     )
@@ -263,6 +288,43 @@ def _parse_loop_table(raw_loop: Any) -> LoopConfig:
     )
 
 
+def _parse_land_table(raw_land: Any) -> LandConfig:
+    if not isinstance(raw_land, dict):
+        raise ConfigError("[land] must be a table")
+    unknown = set(raw_land) - _LAND_KEYS
+    if unknown:
+        names = ", ".join(sorted(unknown))
+        raise ConfigError(f"unknown keys in [land]: {names}")
+    defaults = LandConfig()
+    return LandConfig(
+        remote=(
+            _require_str(raw_land["remote"], "land.remote")
+            if "remote" in raw_land
+            else defaults.remote
+        ),
+        branch=(
+            _require_optional_str(raw_land["branch"], "land.branch")
+            if "branch" in raw_land
+            else defaults.branch
+        ),
+        push=(
+            _require_bool(raw_land["push"], "land.push")
+            if "push" in raw_land
+            else defaults.push
+        ),
+        cleanup=(
+            _require_bool(raw_land["cleanup"], "land.cleanup")
+            if "cleanup" in raw_land
+            else defaults.cleanup
+        ),
+        fix_attempts=(
+            _require_int(raw_land["fix_attempts"], "land.fix_attempts", minimum=0)
+            if "fix_attempts" in raw_land
+            else defaults.fix_attempts
+        ),
+    )
+
+
 def load_config(
     path: Path | None = None,
     *,
@@ -305,9 +367,11 @@ def load_config(
         )
 
     loop_cfg = _parse_loop_table(data["loop"]) if "loop" in data else LoopConfig()
+    land_cfg = _parse_land_table(data["land"]) if "land" in data else LandConfig()
     return AppConfig(
         harness=harness,
         loop=loop_cfg,
+        land=land_cfg,
         harnesses=harnesses,
         source_path=config_path,
     )
