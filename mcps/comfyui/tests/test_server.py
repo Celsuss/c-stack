@@ -16,7 +16,7 @@ from comfyui_mcp.client import (
     build_ssl_verify,
     derive_llama_swap_url,
 )
-from comfyui_mcp.workflows import build_flux2_workflow
+from comfyui_mcp.workflows import build_flux2_workflow, build_remove_background_workflow
 
 FAKE_PNG = b"\x89PNG\r\n\x1a\nfake-png-payload"
 FAKE_PNG_2 = b"\x89PNG\r\n\x1a\nfake-png-payload-2"
@@ -46,6 +46,8 @@ class FakeHomelab:
             "text_encoders": ["qwen_3_4b.safetensors"],
             "vae": ["flux2-vae.safetensors"],
             "checkpoints": [],
+            "loras": ["pixel_art_klein.safetensors", "isometric_style.safetensors"],
+            "background_removal": ["birefnet.safetensors", "birefnet_v2.safetensors"],
         }
         self.object_info: dict[str, dict[str, Any]] = {
             "Flux2Scheduler": {
@@ -265,6 +267,7 @@ def make_client(
     fake: FakeHomelab,
     *,
     default_output_dir: Path | None = None,
+    bg_removal_model: str | None = None,
     timeout_seconds: float = 30.0,
     poll_interval_seconds: float = 0.0,
 ) -> ComfyUIClient:
@@ -272,6 +275,7 @@ def make_client(
         base_url="https://llama-swap.homelab.local/comfyui/",
         timeout_seconds=timeout_seconds,
         default_output_dir=default_output_dir,
+        bg_removal_model=bg_removal_model,
         poll_interval_seconds=poll_interval_seconds,
     )
     return ComfyUIClient(settings, transport=httpx.MockTransport(fake.handler))
@@ -309,6 +313,7 @@ def test_tools_are_registered():
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
     assert names == {
         "generate_image",
+        "remove_background",
         "run_workflow",
         "upload_image",
         "list_models",
@@ -336,6 +341,7 @@ def test_settings_url_derivation_and_env(monkeypatch, tmp_path):
     monkeypatch.delenv("LLAMA_SWAP_URL", raising=False)
     monkeypatch.setenv("COMFYUI_TIMEOUT_SECONDS", "240")
     monkeypatch.setenv("COMFYUI_DEFAULT_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("COMFYUI_BG_REMOVAL_MODEL", "birefnet_v2.safetensors")
     monkeypatch.setenv("COMFYUI_TLS_VERIFY", "false")
     monkeypatch.delenv("COMFYUI_CA_BUNDLE", raising=False)
 
@@ -344,6 +350,7 @@ def test_settings_url_derivation_and_env(monkeypatch, tmp_path):
     assert settings.llama_swap_url == "https://llama-swap.tail5517c5.ts.net"
     assert settings.timeout_seconds == 240.0
     assert settings.default_output_dir == tmp_path
+    assert settings.bg_removal_model == "birefnet_v2.safetensors"
     assert settings.tls_verify is False
     assert build_ssl_verify(tls_verify=False) is False
 
@@ -674,7 +681,14 @@ def test_upload_image(fake, tmp_path):
 
 def test_list_models(fake):
     cats = call("list_models")
-    assert cats["categories"] == ["checkpoints", "diffusion_models", "text_encoders", "vae"]
+    assert cats["categories"] == [
+        "background_removal",
+        "checkpoints",
+        "diffusion_models",
+        "loras",
+        "text_encoders",
+        "vae",
+    ]
 
     diff = call("list_models", category="diffusion_models")
     assert diff["category"] == "diffusion_models"
@@ -728,3 +742,274 @@ def test_unload_comfyui_and_subsequent_wake_safe_status(fake):
     assert status["comfyui_running"] is False
     assert status["state"] == "asleep"
     assert len(fake.requests) == 1
+
+
+# --- Game-asset workflow tests (reference_images, loras, remove_background) ---
+
+
+def test_plain_txt2img_workflow_remains_exact_13_nodes():
+    built = build_flux2_workflow("wooden crate", seed=10)
+    assert set(built.workflow.keys()) == {str(i) for i in range(1, 14)}
+    assert built.workflow["10"]["inputs"]["model"] == ["1", 0]
+    assert built.workflow["10"]["inputs"]["positive"] == ["4", 0]
+    assert built.workflow["10"]["inputs"]["negative"] == ["5", 0]
+    assert built.workflow["13"]["inputs"]["images"] == ["12", 0]
+
+
+@pytest.mark.parametrize("variant", ["distilled", "base"])
+def test_single_reference_image_workflow_wiring(variant):
+    built = build_flux2_workflow(
+        "paint image 1 as a weathered bronze shield",
+        model=variant,
+        negative_prompt="blurry" if variant == "base" else None,
+        seed=99,
+        reference_images=["shield_silhouette.png"],
+    )
+    wf = built.workflow
+
+    assert wf["5"]["class_type"] == ("ConditioningZeroOut" if variant == "distilled" else "CLIPTextEncode")
+    assert wf["14"] == {"class_type": "LoadImage", "inputs": {"image": "shield_silhouette.png"}}
+    assert wf["15"] == {
+        "class_type": "ImageScaleToTotalPixels",
+        "inputs": {
+            "image": ["14", 0],
+            "upscale_method": "lanczos",
+            "megapixels": 1.0,
+            "resolution_steps": 16,
+        },
+    }
+    assert wf["16"] == {"class_type": "VAEEncode", "inputs": {"pixels": ["15", 0], "vae": ["3", 0]}}
+    assert wf["17"] == {
+        "class_type": "ReferenceLatent",
+        "inputs": {"conditioning": ["4", 0], "latent": ["16", 0]},
+    }
+    assert wf["18"] == {
+        "class_type": "ReferenceLatent",
+        "inputs": {"conditioning": ["5", 0], "latent": ["16", 0]},
+    }
+    assert wf["10"]["inputs"]["positive"] == ["17", 0]
+    assert wf["10"]["inputs"]["negative"] == ["18", 0]
+
+
+def test_multi_reference_images_chained_in_order():
+    built = build_flux2_workflow(
+        "apply the painting style of image 1 to the silhouette of image 2",
+        model="base",
+        seed=12,
+        reference_images=["style_sheet.png", "refs/sword_shape.png"],
+    )
+    wf = built.workflow
+
+    # Ref 1: Load(14) -> Scale(15) -> VAEEncode(16) -> RefLatent pos(17), neg(18)
+    assert wf["14"]["inputs"]["image"] == "style_sheet.png"
+    assert wf["17"]["inputs"] == {"conditioning": ["4", 0], "latent": ["16", 0]}
+    assert wf["18"]["inputs"] == {"conditioning": ["5", 0], "latent": ["16", 0]}
+
+    # Ref 2: Load(19) -> Scale(20) -> VAEEncode(21) -> RefLatent pos(22), neg(23)
+    assert wf["19"]["inputs"]["image"] == "refs/sword_shape.png"
+    assert wf["22"]["inputs"] == {"conditioning": ["17", 0], "latent": ["21", 0]}
+    assert wf["23"]["inputs"] == {"conditioning": ["18", 0], "latent": ["21", 0]}
+
+    assert wf["10"]["inputs"]["positive"] == ["22", 0]
+    assert wf["10"]["inputs"]["negative"] == ["23", 0]
+
+
+def test_stacked_loras_workflow_wiring():
+    built = build_flux2_workflow(
+        "isometric tavern",
+        seed=7,
+        loras=[
+            {"name": "pixel_art_klein.safetensors", "strength": 0.8},
+            {"name": "isometric_style.safetensors"},
+        ],
+    )
+    wf = built.workflow
+
+    assert wf["14"] == {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {
+            "model": ["1", 0],
+            "lora_name": "pixel_art_klein.safetensors",
+            "strength_model": 0.8,
+        },
+    }
+    assert wf["15"] == {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {
+            "model": ["14", 0],
+            "lora_name": "isometric_style.safetensors",
+            "strength_model": 1.0,
+        },
+    }
+    assert wf["10"]["inputs"]["model"] == ["15", 0]
+
+
+def test_generate_image_workflow_with_remove_background():
+    built = build_flux2_workflow(
+        "isolated potion bottle on solid flat white background",
+        seed=5,
+        background_removal_model="birefnet.safetensors",
+    )
+    wf = built.workflow
+
+    assert wf["14"] == {
+        "class_type": "LoadBackgroundRemovalModel",
+        "inputs": {"bg_removal_name": "birefnet.safetensors"},
+    }
+    assert wf["15"] == {
+        "class_type": "RemoveBackground",
+        "inputs": {"bg_removal_model": ["14", 0], "image": ["12", 0]},
+    }
+    assert wf["16"] == {
+        "class_type": "InvertMask",
+        "inputs": {"mask": ["15", 0]},
+    }
+    assert wf["17"] == {
+        "class_type": "JoinImageWithAlpha",
+        "inputs": {"image": ["12", 0], "alpha": ["16", 0]},
+    }
+    assert wf["13"]["inputs"]["images"] == ["17", 0]
+
+
+def test_combined_all_features_workflow_and_tool_call(fake, tmp_path):
+    style_ref = tmp_path / "style.png"
+    style_ref.write_bytes(FAKE_PNG)
+    out_file = tmp_path / "out" / "hero_cutout.png"
+
+    meta = call(
+        "generate_image",
+        prompt="paint image 2 in the style of image 1 on a flat solid gray background",
+        output_path=str(out_file),
+        model="base",
+        negative_prompt="text, watermark",
+        seed=321,
+        reference_images=[str(style_ref), "already_uploaded_silhouette.png"],
+        loras=[
+            {"name": "pixel_art_klein.safetensors", "strength": 0.75},
+            {"name": "isometric_style.safetensors"},
+        ],
+        remove_background=True,
+        background_removal_model="birefnet_v2.safetensors",
+    )
+
+    assert meta["saved_paths"] == [str(out_file.resolve())]
+    assert out_file.read_bytes() == FAKE_PNG
+    assert meta["reference_images"] == ["style.png", "already_uploaded_silhouette.png"]
+    assert meta["loras"] == [
+        {"name": "pixel_art_klein.safetensors", "strength": 0.75},
+        {"name": "isometric_style.safetensors", "strength": 1.0},
+    ]
+    assert meta["remove_background"] is True
+    assert meta["background_removal_model"] == "birefnet_v2.safetensors"
+
+    # Only local file was uploaded; ComfyUI filename passed through directly.
+    assert len(fake.uploaded) == 1
+    wf = fake.prompts["prompt-1"]
+    class_types = [node["class_type"] for node in wf.values()]
+    assert class_types.count("LoraLoaderModelOnly") == 2
+    assert class_types.count("LoadImage") == 2
+    assert class_types.count("ImageScaleToTotalPixels") == 2
+    assert class_types.count("VAEEncode") == 2
+    assert class_types.count("ReferenceLatent") == 4  # 2 refs x (pos + neg)
+    assert class_types.count("LoadBackgroundRemovalModel") == 1
+    assert class_types.count("RemoveBackground") == 1
+    assert class_types.count("InvertMask") == 1
+    assert class_types.count("JoinImageWithAlpha") == 1
+    # SaveImage reads from JoinImageWithAlpha, not raw VAEDecode.
+    join_id = next(k for k, v in wf.items() if v["class_type"] == "JoinImageWithAlpha")
+    assert wf["13"]["inputs"]["images"] == [join_id, 0]
+
+
+def test_generate_image_validation_for_missing_ref_lora_and_bg_model(fake, tmp_path):
+    with pytest.raises(ToolError, match="Local reference image file not found"):
+        call(
+            "generate_image",
+            prompt="knight",
+            reference_images=[str(tmp_path / "does_not_exist.png")],
+        )
+
+    with pytest.raises(ToolError, match="Unknown LoRA model.*nope.safetensors"):
+        call("generate_image", prompt="knight", loras=[{"name": "nope.safetensors"}])
+
+    fake.models["loras"] = []
+    with pytest.raises(ToolError, match="No LoRA models are installed"):
+        call("generate_image", prompt="knight", loras=[{"name": "any.safetensors"}])
+
+    fake.models["background_removal"] = []
+    with pytest.raises(ToolError, match="No background removal models are installed"):
+        call("generate_image", prompt="knight", remove_background=True)
+
+
+def test_generate_image_bg_removal_defaults_to_env_var_or_first_installed(tmp_path):
+    fake = FakeHomelab(comfyui_running=True)
+    client = make_client(fake, bg_removal_model="birefnet_v2.safetensors")
+    server.set_client(client)
+    try:
+        meta = call("generate_image", prompt="gem icon", seed=1, remove_background=True)
+        assert meta["background_removal_model"] == "birefnet_v2.safetensors"
+    finally:
+        server.set_client(None)
+        asyncio.run(client.aclose())
+
+    fake2 = FakeHomelab(comfyui_running=True)
+    client2 = make_client(fake2, bg_removal_model=None)
+    server.set_client(client2)
+    try:
+        meta2 = call("generate_image", prompt="gem icon", seed=1, remove_background=True)
+        assert meta2["background_removal_model"] == "birefnet.safetensors"
+    finally:
+        server.set_client(None)
+        asyncio.run(client2.aclose())
+
+
+def test_standalone_remove_background_tool_and_minimal_graph(fake, tmp_path):
+    src = tmp_path / "sprite_raw.png"
+    src.write_bytes(FAKE_PNG)
+    out = tmp_path / "sprite_cutout.png"
+
+    wf_unit = build_remove_background_workflow(
+        "sprite_raw.png", background_removal_model="birefnet.safetensors"
+    )
+    assert set(wf_unit.keys()) == {"1", "2", "3", "4", "5", "6"}
+    assert [wf_unit[str(i)]["class_type"] for i in range(1, 7)] == [
+        "LoadImage",
+        "LoadBackgroundRemovalModel",
+        "RemoveBackground",
+        "InvertMask",
+        "JoinImageWithAlpha",
+        "SaveImage",
+    ]
+
+    result = call_raw(
+        "remove_background",
+        image_path=str(src),
+        output_path=str(out),
+        return_image=True,
+    )
+    assert [block.type for block in result.content] == ["text", "image"]
+    assert base64.b64decode(result.content[1].data) == FAKE_PNG
+
+    meta = result.structured_content
+    assert meta["prompt_id"] == "prompt-1"
+    assert meta["background_removal_model"] == "birefnet.safetensors"
+    assert meta["saved_paths"] == [str(out.resolve())]
+    assert out.read_bytes() == FAKE_PNG
+
+    # Verify NO diffusion model nodes were queued.
+    queued_types = {node["class_type"] for node in fake.prompts["prompt-1"].values()}
+    assert queued_types.isdisjoint({"UNETLoader", "CLIPLoader", "VAELoader", "SamplerCustomAdvanced"})
+
+
+def test_standalone_remove_background_errors(fake, tmp_path):
+    with pytest.raises(ToolError, match="Local image file not found"):
+        call("remove_background", image_path=str(tmp_path / "missing.png"))
+
+    src = tmp_path / "ok.png"
+    src.write_bytes(FAKE_PNG)
+
+    with pytest.raises(ToolError, match="was not found in models/background_removal"):
+        call("remove_background", image_path=str(src), model="missing_bg.safetensors")
+
+    fake.models["background_removal"] = []
+    with pytest.raises(ToolError, match="No background removal models are installed"):
+        call("remove_background", image_path=str(src))

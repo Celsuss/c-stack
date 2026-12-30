@@ -308,10 +308,11 @@ design constraints are documented in
 
 | Tool | Behavior |
 | --- | --- |
-| `generate_image` | Text-to-image using the split FLUX.2 [Klein] 4B workflow (`distilled` 4-step default or `base` 20-step with negative prompts); saves PNGs locally and optionally returns MCP image blocks |
+| `generate_image` | Text-to-image and reference-guided asset generation using FLUX.2 [Klein] 4B (`distilled` 4-step default or `base` 20-step with negative prompts); supports optional `reference_images` (`ReferenceLatent`), stacked `loras` (`LoraLoaderModelOnly`), and `remove_background` alpha cutout; saves PNGs locally and optionally returns MCP image blocks |
+| `remove_background` | Remove the background from an existing local image via `LoadImage` → `RemoveBackground` → `InvertMask` → `JoinImageWithAlpha` → `SaveImage` (no diffusion model loaded) and save/return a transparent RGBA PNG |
 | `run_workflow` | Run an arbitrary ComfyUI API-format workflow dict or local JSON file, poll via HTTP, download outputs, and report node execution errors cleanly |
 | `upload_image` | Upload a local image to ComfyUI's input directory for img2img, reference, or upscale workflows |
-| `list_models` | List ComfyUI model categories (`/models`) or model files in a category (`/models/{category}`) |
+| `list_models` | List ComfyUI model categories (`/models`) or model files in a category (`/models/{category}`, e.g. `loras`, `background_removal`, `diffusion_models`) |
 | `get_node_info` | Fetch a node's exact input/output schema (`/object_info/{node_class}`) or search nodes by substring |
 | `get_status` | Wake-safe status check via `GET {LLAMA_SWAP_URL}/running`; queries `/queue` and `/system_stats` only when `comfyui_auto` is already running |
 | `unload_comfyui` | Immediately unload `comfyui_auto` in `llama-swap` to scale ComfyUI down to 0 and free GPU VRAM |
@@ -333,6 +334,7 @@ Configuration comes from environment variables:
 | `LLAMA_SWAP_URL` | derived from `COMFYUI_BASE_URL` without `/comfyui` | Root `llama-swap` URL for wake-safe `/running` checks and explicit unload |
 | `COMFYUI_TIMEOUT_SECONDS` | `300` | Cold-start + generation timeout in seconds |
 | `COMFYUI_DEFAULT_OUTPUT_DIR` | unset | Fallback local directory for saving generated images when `output_path`/`output_dir` is omitted |
+| `COMFYUI_BG_REMOVAL_MODEL` | first installed model in `models/background_removal/` | Default background-removal checkpoint (e.g. `birefnet.safetensors`) when `remove_background` is requested without an explicit model |
 | `COMFYUI_CA_BUNDLE` | system trust store + `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` | Explicit CA certificate bundle or directory for private TLS CAs |
 | `COMFYUI_TLS_VERIFY` | `true` | Set to `false` to disable TLS certificate verification |
 

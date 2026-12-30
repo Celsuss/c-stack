@@ -50,6 +50,22 @@ Drivers:
   `cfg=1.0`, `ConditioningZeroOut`) with an opt-in `model="base"` preset
   (`flux-2-klein-base-4b.safetensors`, `steps=20`, `cfg=5.0`, second
   `CLIPTextEncode` for `negative_prompt`). Snap dimensions to multiples of 16.
+- Support optional game-asset workflow extensions directly on `generate_image`
+  without changing plain txt2img graphs when omitted:
+  - `reference_images`: auto-upload local files (or accept uploaded ComfyUI
+    filenames) and chain `LoadImage` → `ImageScaleToTotalPixels` (`lanczos`,
+    `1.0` MP, `resolution_steps=16`) → `VAEEncode` → `ReferenceLatent` onto
+    both positive and negative conditioning streams.
+  - `loras`: validate against `GET /models/loras` and chain
+    `LoraLoaderModelOnly` after `UNETLoader` (FLUX.2 Klein uses a Qwen text
+    encoder, so model-only LoRA loading avoids CLIP loader mismatches).
+  - `remove_background` (and standalone `remove_background` tool): validate
+    against `GET /models/background_removal` (supporting
+    `COMFYUI_BG_REMOVAL_MODEL` or auto-selecting the first installed model,
+    failing fast when empty) and wire `LoadBackgroundRemovalModel` →
+    `RemoveBackground` (foreground `MASK`) → `InvertMask` →
+    `JoinImageWithAlpha` → `SaveImage` to emit RGBA PNGs with alpha
+    transparency.
 - Default `return_image=false` on `generate_image` and `run_workflow` so assets
   are saved locally (`output_path`/`output_dir`/`COMFYUI_DEFAULT_OUTPUT_DIR`)
   with compact structured metadata; allow `return_image=true` to append MCP

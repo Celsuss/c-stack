@@ -95,6 +95,7 @@ class Settings:
     llama_swap_url: str = ""
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     default_output_dir: Path | None = None
+    bg_removal_model: str | None = None
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
     ca_bundle: str | None = None
     tls_verify: bool = True
@@ -116,8 +117,10 @@ class Settings:
             raise ComfyUIError(
                 f"poll_interval_seconds must be >= 0 (got {self.poll_interval_seconds})"
             )
+        cleaned_bg_model = self.bg_removal_model.strip() if self.bg_removal_model else None
         object.__setattr__(self, "base_url", cleaned_base)
         object.__setattr__(self, "llama_swap_url", cleaned_swap)
+        object.__setattr__(self, "bg_removal_model", cleaned_bg_model or None)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -138,6 +141,7 @@ class Settings:
         raw_output_dir = os.environ.get("COMFYUI_DEFAULT_OUTPUT_DIR", "").strip()
         default_output_dir = Path(raw_output_dir).expanduser() if raw_output_dir else None
 
+        bg_removal_model = os.environ.get("COMFYUI_BG_REMOVAL_MODEL", "").strip() or None
         ca_bundle = os.environ.get("COMFYUI_CA_BUNDLE", "").strip() or None
         raw_verify = os.environ.get("COMFYUI_TLS_VERIFY", "").strip()
         tls_verify = _parse_bool(raw_verify, env_name="COMFYUI_TLS_VERIFY") if raw_verify else True
@@ -147,6 +151,7 @@ class Settings:
             llama_swap_url=llama_swap_url,
             timeout_seconds=timeout_seconds,
             default_output_dir=default_output_dir,
+            bg_removal_model=bg_removal_model,
             ca_bundle=ca_bundle,
             tls_verify=tls_verify,
         )
