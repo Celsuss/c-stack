@@ -4,7 +4,7 @@ mcp_targets := "claude codex opencode antigravity"
 # The installed OpenCode is V1; select v2 after upgrading.
 mcp_opencode_format := "v1"
 
-# Install locked runtime dependencies for all MCPs in mcps/servers.json.
+# Install locked runtime dependencies for local stdio MCPs in mcps/servers.json.
 mcp-setup:
     mise exec --locked -- uv run --locked --project "{{ mcp_repo }}/scripts/mcp" python "{{ mcp_repo }}/scripts/mcp/manage.py" setup --repo "{{ mcp_repo }}"
 

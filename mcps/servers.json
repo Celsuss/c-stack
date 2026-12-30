@@ -7,6 +7,11 @@
     "project": "forgejo",
     "script": "src/forgejo_mcp/server.py"
   },
+  "modelibr": {
+    "transport": "http",
+    "url": "https://modelibr.homelab.local/mcp",
+    "oauth": false
+  },
   "org-roam": {
     "project": "org-roam",
     "script": "server.py"

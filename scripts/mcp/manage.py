@@ -1,13 +1,15 @@
-"""Manage repository-owned stdio MCP registrations without replacing harness configs."""
+"""Manage repository-declared MCP registrations without replacing harness configs."""
 
 import argparse
 from collections.abc import Mapping
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import stat
 import subprocess
 import tempfile
+from urllib.parse import urlparse
 
 import tomlkit
 
@@ -17,17 +19,56 @@ HARNESSES = ("claude", "codex", "opencode", "antigravity")
 MISSING = object()
 
 
+@dataclass(frozen=True)
+class StdioServer:
+    project: Path
+    script: Path
+
+
+@dataclass(frozen=True)
+class HttpServer:
+    url: str
+    oauth: bool | None = None
+
+
 def registry(repo):
     entries = json.loads((repo / "mcps/servers.json").read_text())
+    if not isinstance(entries, Mapping):
+        raise ValueError("mcps/servers.json must contain a JSON object.")
     result = {}
     for name, entry in entries.items():
-        project = (repo / "mcps" / entry["project"]).resolve()
-        script = (project / entry["script"]).resolve()
-        if not project.is_relative_to(repo / "mcps") or not script.is_relative_to(project):
-            raise ValueError("MCP registry paths must stay inside mcps/.")
-        if not script.is_file():
-            raise ValueError(f"Missing MCP script for {name}.")
-        result[name] = (project, script)
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"Invalid MCP registry entry for {name}.")
+        transport = entry.get("transport", "stdio")
+        if transport == "http":
+            if "project" in entry or "script" in entry:
+                raise ValueError(f"HTTP MCP entry {name} cannot specify project or script.")
+            url = entry.get("url")
+            if not isinstance(url, str) or not url.strip() or url != url.strip():
+                raise ValueError(f"HTTP MCP entry {name} requires a non-empty url without surrounding whitespace.")
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise ValueError(f"HTTP MCP entry {name} must use an http(s) url.")
+            oauth = entry.get("oauth")
+            if oauth is not None and not isinstance(oauth, bool):
+                raise ValueError(f"HTTP MCP entry {name} oauth setting must be a boolean.")
+            result[name] = HttpServer(url=url, oauth=oauth)
+        elif transport == "stdio":
+            if "url" in entry or "oauth" in entry:
+                raise ValueError(f"Stdio MCP entry {name} cannot specify url or oauth.")
+            project_name = entry.get("project")
+            script_name = entry.get("script")
+            if not isinstance(project_name, str) or not isinstance(script_name, str):
+                raise ValueError(f"Stdio MCP entry {name} requires string project and script paths.")
+            project = (repo / "mcps" / project_name).resolve()
+            script = (project / script_name).resolve()
+            if not project.is_relative_to(repo / "mcps") or not script.is_relative_to(project):
+                raise ValueError("MCP registry paths must stay inside mcps/.")
+            if not script.is_file():
+                raise ValueError(f"Missing MCP script for {name}.")
+            result[name] = StdioServer(project=project, script=script)
+        else:
+            raise ValueError(f"Unsupported MCP transport for {name}: {transport}")
     return result
 
 
@@ -48,9 +89,18 @@ def target(home, harness, opencode_format):
     )
 
 
-def desired(harness, project, script):
-    command = str(project / ".venv/bin/python")
-    args = [str(script)]
+def desired(harness, server):
+    if isinstance(server, HttpServer):
+        if harness == "claude":
+            return {"type": "http", "url": server.url}
+        if harness == "opencode":
+            entry = {"type": "remote", "url": server.url}
+            if server.oauth is not None:
+                entry["oauth"] = server.oauth
+            return entry
+        return {"url": server.url}
+    command = str(server.project / ".venv/bin/python")
+    args = [str(server.script)]
     if harness == "opencode":
         return {"type": "local", "command": [command, *args]}
     entry = {"command": command, "args": args}
@@ -59,9 +109,11 @@ def desired(harness, project, script):
     return entry
 
 
-def owned(entry, expected, harness):
+def owned(entry, expected, harness, server):
     if not isinstance(entry, Mapping):
         return False
+    if isinstance(server, HttpServer):
+        return "command" not in entry and entry.get("url") == expected["url"]
     if harness == "opencode":
         command = entry.get("command")
         return isinstance(command, list) and command[:2] == expected["command"][:2]
@@ -70,10 +122,10 @@ def owned(entry, expected, harness):
             and args[:1] == expected["args"][:1])
 
 
-def classify(entry, expected, harness, available):
+def classify(entry, expected, harness, available, server):
     if entry is MISSING:
         return "missing"
-    if not owned(entry, expected, harness):
+    if not owned(entry, expected, harness, server):
         return "external"
     if (any(entry.get(key) != value for key, value in expected.items())
             or entry.get("enabled") is False or entry.get("disabled") is True):
@@ -148,11 +200,14 @@ def manage(action, repo, home, harnesses, opencode_format="v1"):
         before, data = load(path)
         servers = table_at(data, keys)
         after = before
-        for name, (project, script) in entries.items():
-            expected = desired(harness, project, script)
+        for name, server in entries.items():
+            expected = desired(harness, server)
             entry = servers.get(name, MISSING)
-            available = os.access(project / ".venv/bin/python", os.X_OK)
-            state = classify(entry, expected, harness, available)
+            available = (
+                True if isinstance(server, HttpServer)
+                else os.access(server.project / ".venv/bin/python", os.X_OK)
+            )
+            state = classify(entry, expected, harness, available, server)
             label = f"{harness}/{name} ({path})"
             if action == "install":
                 if state in ("external", "modified"):
@@ -166,7 +221,7 @@ def manage(action, repo, home, harnesses, opencode_format="v1"):
                     after = change(after, path, [*keys, name], expected)
                     reports.append(f"installed {label}")
             elif action == "uninstall":
-                if owned(entry, expected, harness):
+                if owned(entry, expected, harness, server):
                     after = change(after, path, [*keys, name], None, remove=True)
                     reports.append(f"removed   {label}")
                 else:
@@ -196,9 +251,10 @@ def main():
         if args.action == "setup":
             runtime_env = os.environ.copy()
             runtime_env.pop("VIRTUAL_ENV", None)
-            for project, _ in registry(repo).values():
-                subprocess.run(["uv", "sync", "--locked", "--project", str(project)],
-                               check=True, env=runtime_env)
+            for server in registry(repo).values():
+                if isinstance(server, StdioServer):
+                    subprocess.run(["uv", "sync", "--locked", "--project", str(server.project)],
+                                   check=True, env=runtime_env)
             return 0
         return manage(args.action, repo, args.home.expanduser().absolute(),
                       args.targets, args.opencode_format)

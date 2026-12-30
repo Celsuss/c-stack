@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Remote Streamable HTTP MCP server support in `mcps/servers.json` and
+  `scripts/mcp/manage.py` across Claude Code, Codex, OpenCode (V1/V2), and
+  Antigravity, plus the `modelibr` registration (`https://modelibr.homelab.local/mcp`)
+  and a dedicated `mcps/README.md` consolidating per-harness MCP token setup and
+  hardening instructions.
 - ComfyUI MCP server (`mcps/comfyui/`, `comfyui-setup`, `comfyui-test`,
   `comfyui`, registered in `mcps/servers.json`) for generating FLUX.2 [Klein]
   4B assets (including `ReferenceLatent` multi-reference guidance, stacked
