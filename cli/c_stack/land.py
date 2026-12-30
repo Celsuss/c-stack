@@ -13,6 +13,7 @@ import collections
 import contextlib
 from dataclasses import dataclass
 import fcntl
+import json
 from pathlib import Path
 import subprocess
 import tomllib
@@ -103,6 +104,46 @@ def _repo_check_cmd(root: Path) -> tuple[bool, str | None]:
     if not isinstance(value, str):
         raise LandError(f"{path}: land.check_cmd must be a string")
     return True, value.strip() or None
+
+
+def render_repo_config(check_cmd: str | None) -> str:
+    """Return starter `.c-stack.toml` text; check_cmd None leaves it commented."""
+    if check_cmd is None:
+        check_line = (
+            "# check_cmd = \"just test\"   # unset: `just test` if the justfile has a\n"
+            "#                             # test recipe, else land without a check"
+        )
+    else:
+        # A JSON string is a valid TOML basic string.
+        check_line = f"check_cmd = {json.dumps(check_cmd)}"
+    return (
+        "# c-stack repository configuration (commit this file)\n"
+        "#\n"
+        "# Per-user defaults belong in ~/.config/c-stack/config.toml instead.\n"
+        "\n"
+        "[land]\n"
+        "# Shell command run in the worktree after merging, before pushing.\n"
+        "# An empty string disables the check for this repository.\n"
+        f"{check_line}\n"
+    )
+
+
+def init_repo_config(
+    cwd: Path, *, check_cmd: str | None = None, force: bool = False
+) -> tuple[Path, str | None]:
+    """Write a starter `.c-stack.toml` at the repository root of cwd.
+
+    Without check_cmd, uses `just test` when the root justfile has a `test`
+    recipe. Returns (path written, check command written or None).
+    """
+    root = Path(_git(["rev-parse", "--show-toplevel"], cwd).stdout.strip())
+    path = root / REPO_CONFIG_NAME
+    if path.exists() and not force:
+        raise LandError(f"{path} already exists (pass --force to overwrite)")
+    if check_cmd is None and _has_just_test(root):
+        check_cmd = "just test"
+    path.write_text(render_repo_config(check_cmd), encoding="utf-8")
+    return path, check_cmd
 
 
 def _has_just_test(root: Path) -> bool:

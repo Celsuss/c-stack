@@ -626,6 +626,17 @@ match wins:
    Only the worktree's own justfile counts, not one in a parent directory.
 4. No check: c-stack lands anyway and prints a warning.
 
+Create the repository file with `c-stack init`, run anywhere inside the
+repository. It writes `.c-stack.toml` at the root with `check_cmd` set from
+`--check`, else `"just test"` when the root justfile has a `test` recipe, else
+left commented out. It refuses to overwrite an existing file unless `--force`
+is given:
+
+```sh
+c-stack init                          # detect `just test` or leave it unset
+c-stack init --check "uv run pytest"  # set the check explicitly
+```
+
 Set the remaining defaults per user in `config.toml`; flags override them per
 run:
 
@@ -693,7 +704,8 @@ c-stack loop beads-epic -v epic=Lunagrove-9bn --land --no-check
 ```
 
 Configure the check once for a repository that does not use `just test`, by
-committing a `.c-stack.toml` at its root:
+committing a `.c-stack.toml` at its root (`c-stack init --check CMD` writes
+it):
 
 ```toml
 # Python project

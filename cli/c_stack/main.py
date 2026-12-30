@@ -24,6 +24,7 @@ from .land import (
     LandError,
     LandSettings,
     describe_land,
+    init_repo_config,
     land_branch,
     land_env,
     resolve_target,
@@ -344,6 +345,26 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY=VALUE",
         help="Render the template with KEY=VALUE assignments",
+    )
+
+    # --- init ---
+    repo_init_parser = subparsers.add_parser(
+        "init",
+        help="Create a starter .c-stack.toml at the current repository's root",
+    )
+    repo_init_parser.add_argument(
+        "--check",
+        default=None,
+        metavar="CMD",
+        help=(
+            "Check command for landing (default: `just test` if the root justfile "
+            "has a test recipe, else left commented out)"
+        ),
+    )
+    repo_init_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing .c-stack.toml",
     )
 
     # --- config ---
@@ -757,6 +778,19 @@ def _cmd_prompts(
     raise PromptError(f"unknown prompts action: {action!r}")
 
 
+def _cmd_init(args: argparse.Namespace, *, stdout_stream: TextIO, cwd: Path) -> int:
+    try:
+        path, check_cmd = init_repo_config(cwd, check_cmd=args.check, force=args.force)
+    except LandError as exc:
+        raise ConfigError(str(exc)) from exc
+    stdout_stream.write(f"created {path}\n")
+    if check_cmd is None:
+        stdout_stream.write("land check: not set (edit [land] check_cmd)\n")
+    else:
+        stdout_stream.write(f"land check: {check_cmd or '(disabled)'}\n")
+    return EXIT_OK
+
+
 def _cmd_config(
     args: argparse.Namespace,
     config_path: Path,
@@ -841,7 +875,9 @@ def main(
     )
 
     try:
-        if args.command == "config" and args.config_action in ("path", "init"):
+        if args.command == "init" or (
+            args.command == "config" and args.config_action in ("path", "init")
+        ):
             config = AppConfig(source_path=config_path if config_path.exists() else None)
         else:
             config = load_config(
@@ -869,6 +905,12 @@ def main(
                 env=run_env,
                 stdout_stream=out_stream,
                 stderr_stream=err_stream,
+                cwd=Path.cwd() if cwd is None else cwd,
+            )
+        if args.command == "init":
+            return _cmd_init(
+                args,
+                stdout_stream=out_stream,
                 cwd=Path.cwd() if cwd is None else cwd,
             )
         if args.command == "prompts":

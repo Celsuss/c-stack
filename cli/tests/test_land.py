@@ -20,7 +20,7 @@ from c_stack.land import (
     resolve_check,
     resolve_target,
 )
-from c_stack.loop import EXIT_LAND_FAILED, EXIT_MAX_ITERATIONS, EXIT_OK
+from c_stack.loop import EXIT_LAND_FAILED, EXIT_MAX_ITERATIONS, EXIT_OK, EXIT_USAGE
 from c_stack.main import main
 from c_stack.worktree import create_worktree, plan_worktree
 
@@ -293,6 +293,61 @@ class CheckResolutionTests(_LandCase):
             self.land(plan, LandSettings(check_cmd="c-stack-no-such-tool"))
         self.assertEqual(self.agent_calls, [])
         self.assertEqual(self.origin_main(), before)
+
+
+class RepoInitTests(_LandCase):
+    def init(self, *args: str, cwd: Path | None = None) -> int:
+        self.out, self.err = io.StringIO(), io.StringIO()
+        return main(
+            ["--config", str(self.root / "missing.toml"), "init", *args],
+            env={},
+            stdout_stream=self.out,
+            stderr_stream=self.err,
+            cwd=cwd or self.repo,
+        )
+
+    def test_writes_at_repo_root_and_round_trips(self) -> None:
+        sub = self.repo / "src" / "pkg"
+        sub.mkdir(parents=True)
+        self.assertEqual(self.init("--check", 'uv run pytest -k "not slow"', cwd=sub), EXIT_OK)
+        path = self.repo / ".c-stack.toml"
+        self.assertTrue(path.is_file())
+        self.assertIn(f"created {path}", self.out.getvalue())
+        self.assertEqual(
+            resolve_check(self.repo, LandSettings()),
+            ('uv run pytest -k "not slow"', ".c-stack.toml"),
+        )
+
+    def test_without_check_leaves_it_unset(self) -> None:
+        self.assertEqual(self.init(), EXIT_OK)
+        self.assertIn("not set", self.out.getvalue())
+        self.assertEqual(
+            resolve_check(self.repo, LandSettings())[1],
+            "no .c-stack.toml check_cmd or justfile test recipe",
+        )
+
+    def test_empty_check_disables_it(self) -> None:
+        self.assertEqual(self.init("--check", ""), EXIT_OK)
+        self.assertEqual(resolve_check(self.repo, LandSettings()), (None, ".c-stack.toml"))
+
+    @unittest.skipUnless(shutil.which("just"), "just is not on PATH")
+    def test_detects_justfile_test_recipe(self) -> None:
+        (self.repo / "justfile").write_text("test:\n    true\n", encoding="utf-8")
+        self.assertEqual(self.init(), EXIT_OK)
+        self.assertIn('check_cmd = "just test"', (self.repo / ".c-stack.toml").read_text())
+
+    def test_refuses_to_overwrite_without_force(self) -> None:
+        self.assertEqual(self.init("--check", "a"), EXIT_OK)
+        self.assertEqual(self.init("--check", "b"), EXIT_USAGE)
+        self.assertIn("already exists", self.err.getvalue())
+        self.assertEqual(self.init("--check", "b", "--force"), EXIT_OK)
+        self.assertEqual(resolve_check(self.repo, LandSettings())[0], "b")
+
+    def test_outside_a_repository_fails(self) -> None:
+        outside = self.root / "plain"
+        outside.mkdir()
+        self.assertEqual(self.init(cwd=outside), EXIT_USAGE)
+        self.assertFalse((outside / ".c-stack.toml").exists())
 
 
 class LandCliTests(_LandCase):

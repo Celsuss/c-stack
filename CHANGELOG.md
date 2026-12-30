@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `c-stack init` writes a starter `.c-stack.toml` at the repository root, with
+  `[land] check_cmd` from `--check`, else `just test` when the root justfile
+  has a `test` recipe, else commented out; `--force` overwrites an existing
+  file.
 - `c-stack land` and `c-stack loop --land` (alias `--merge`) merge a finished
   worktree branch into the target branch as one `--no-ff` merge commit, run a
   check command such as `just test`, push, fast-forward the local branch, and
